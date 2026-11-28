@@ -5,12 +5,16 @@
 Phantasy Star Portable 2 Infinity running natively on Switch 2 under [kaiHEN](https://github.com/ouncebrew/kaihen).
 Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static recompilation of the game.
 
-**Status: beta (v0.9.2).** Offline play only.
+**Status: beta (v0.9.4).** Offline play only.
 
 ## Features and fixes
 
 - **60 fps** throughout, from the game's own 30 fps. **120 fps is experimental.**
 - Dodge rolls fixed at 60 fps (no jump forward at the start of a roll).
+- Dyla Bravas in Mission: Infinity no longer gets stuck flying out of reach at 60 fps.
+- Screen-distorting effects, such as Svaltus's warp attack, no longer drag the frame rate down.
+- Busy fights with a full party of four hold 60 fps far more often: the recompiled game code runs noticeably faster.
+- Fixed crashes when using some items, such as the Moon Atomizer.
 - Up to **4x internal resolution** (drawn at 1920x1088 and fitted to the 1080p screen), with crisp or smooth scaling and optional FXAA.
 - Anisotropic filtering, mipmaps (no shimmering textures in the distance) and a longer draw distance.
 - **Custom texture packs** (PPSSPP format), loaded at start-up so they never pop in or stutter.
@@ -110,6 +114,9 @@ during play.
 
 ## Known issues
 
+- Entering a new area can cause one short hitch as it loads.
+- The first time Svaltus uses its warp attack in a session, one frame is dropped.
+- The busiest four-player fights can still dip below 60 fps for a frame now and then.
 - Distant scenery, such as rows of trees on far hills, can flicker as the camera moves.
 - The intro movie's sound can be choppy.
 - No online play or ad hoc multiplayer.

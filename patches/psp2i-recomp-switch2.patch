@@ -1,3 +1,65 @@
+diff --git a/port/extra_seeds.txt b/port/extra_seeds.txt
+new file mode 100644
+index 0000000..97e43f4
+--- /dev/null
++++ b/port/extra_seeds.txt
+@@ -0,0 +1,56 @@
++# Functions the recompiler's discovery misses: reached only through computed
++# pointers (item effects, e.g. the Moon Atomizer at 08AAB3E4). Each starts
++# with addiu sp,sp,-N in a stretch of code no discovered function covers.
++# build_gen.sh passes this file as PSPRECOMP_EXTRA_SEEDS.
++088755D8
++088BDFB8
++0899F438
++089AE4A4
++089C091C
++089D6B1C
++089DF814
++08AAB3E4
++08AE6C88
++08B7E6C0
++08B882FC
++08CC1C68
++08CF4C8C
++08CFDD0C
++08D43BC8
++08D52AD8
++08D684C4
++08D7A850
++08D98990
++08D99674
++08D998F4
++08D9A8A0
++08D9C098
++08D9C158
++08D9EBA8
++08DAB908
++08DB8C4C
++08DDA6E0
++08DDA7E8
++08DDF78C
++08DDFB0C
++08DEDC7C
++08DEDD1C
++08DEDD54
++08DEDEB8
++08DEF610
++08DEF7B4
++08DF0E28
++08DF2044
++08DF27A4
++08DF28B8
++08DF29AC
++08DF2B1C
++08DF4E48
++08DF79F0
++08DF8C10
++08DF8CE4
++08DF8DA0
++08DF8F48
++08DFB134
++08DFBE3C
++08DFC170
 diff --git a/port/host/atrac_at3.c b/port/host/atrac_at3.c
 index 4957259..6410dd0 100644
 --- a/port/host/atrac_at3.c
@@ -44,10 +106,10 @@ index 4957259..6410dd0 100644
      snprintf(path, sizeof path, "%s\\" AT3_LIB, dir);
 diff --git a/port/host/fastpaths.c b/port/host/fastpaths.c
 new file mode 100644
-index 0000000..5bf63ba
+index 0000000..cdce35e
 --- /dev/null
 +++ b/port/host/fastpaths.c
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,238 @@
 +/* Native versions of hot game library routines, called from the generated
 + * code in place of the recompiled MIPS (see tools/patch_gen.py, which edits
 + * the function's entry wrapper to try these first).
@@ -277,7 +339,9 @@ index 0000000..5bf63ba
 + * Their steps are scaled by 30/fps (the timing state's +0x18): exact at 30,
 + * time-correct at 60 and 120. The caller at 0x08A43420 already divides its
 + * speed by fps and is left alone, as is 0x08A43104 (a computed step). */
++int g_roll_fix = 1;   /* psp2i.ini roll_fix=0 */
 +void psp2i_fix_approach_speed(void) {
++    if (!g_roll_fix) return;
 +    const uint32_t ra = psp_cpu.r[31];
 +    if (ra != 0x08A4C7B0u && ra != 0x08A4C824u && ra != 0x08A465D8u && ra != 0x08A4D2B0u) return;
 +    const uint32_t w = psp_read32(0x08EDA564u);          /* 30 / fps */
@@ -306,7 +370,7 @@ index 0000000..c4c055c
 +
 +#endif
 diff --git a/port/host/framerate.c b/port/host/framerate.c
-index e85137e..3e83abb 100644
+index e85137e..7abf93e 100644
 --- a/port/host/framerate.c
 +++ b/port/host/framerate.c
 @@ -540,6 +540,8 @@ int framerate_normalize(int fps) { return fps >= 120 ? 120 : fps == 60 ? 60 : 30
@@ -366,7 +430,7 @@ index e85137e..3e83abb 100644
      }
      g_applied = eff;
  }
-@@ -647,6 +655,13 @@ static void hook_frame(void (*original)(void)) {
+@@ -647,9 +655,20 @@ static void hook_frame(void (*original)(void)) {
  
  unsigned long long framerate_late_frames(void) { return g_late_frames; }
  
@@ -377,10 +441,17 @@ index e85137e..3e83abb 100644
 +static int g_fast_load = 1;
 +void framerate_set_fast_load(int on) { g_fast_load = on != 0; }
 +
++static int g_hooks_off;
++void framerate_set_hooks(int on) { g_hooks_off = !on; }   /* test builds: fps_hooks=0, only with a 30 fps target */
++
  void framerate_init(int fps) {
      g_target = framerate_normalize(fps);
      psp_sched_set_vblank_rate(rate_for(g_target));
-@@ -662,13 +677,15 @@ void framerate_init(int fps) {
++    if (g_hooks_off && g_target == 30) { fprintf(stderr, "framerate: 30 fps with none of the frame-rate hooks (fps_hooks=0)\n"); return; }
+     /* Both hooks always: at a 30 fps target they pass everything through
+      * unchanged, and they are what lets the target change at run time. */
+     psp_hook_set(FN_SET_FRAME_RATE, hook_set_frame_rate);
+@@ -662,13 +681,15 @@ void framerate_init(int fps) {
      psp_hook_set(FN_STEPPED_UPD, hook_stepped_update);
      psp_hook_set(FN_HUD_SHOW, hook_hud_show);
      psp_hook_set(FN_SLOT_CALL, hook_slot_call);
@@ -404,10 +475,10 @@ index e85137e..3e83abb 100644
          fprintf(stderr, "framerate: %d fps (the game's 30/20 fps requests run at %d through its own timing%s)\n",
                  g_target, g_target, g_target == 120 ? "; the display refreshes at 120 Hz" : "");
 diff --git a/port/host/framerate.h b/port/host/framerate.h
-index 2c49b70..4d6463e 100644
+index 2c49b70..606b411 100644
 --- a/port/host/framerate.h
 +++ b/port/host/framerate.h
-@@ -3,6 +3,10 @@
+@@ -3,7 +3,12 @@
  #ifndef PSP2I_FRAMERATE_H
  #define PSP2I_FRAMERATE_H
  
@@ -416,9 +487,11 @@ index 2c49b70..4d6463e 100644
 + * game loads at the PSP's pace. Call before framerate_init. */
 +void framerate_set_fast_load(int on);
  void framerate_init(int fps);
++void framerate_set_hooks(int on);
  
  /* Change the target (30, 60 or 120) at run time. Takes effect at the game's
-@@ -35,6 +39,7 @@ int  framerate_normalize(int fps);
+  * next frame, through its own setFrameRate. */
+@@ -35,6 +40,7 @@ int  framerate_normalize(int fps);
   * ticks = the game's 1/60 s tick field paced as at 30 at 60 too (above 60
   * it always is),
   * logic = frame-counted functions (LOGIC_30HZ) run on 30 Hz frames only. */
@@ -427,7 +500,7 @@ index 2c49b70..4d6463e 100644
  
  #endif /* PSP2I_FRAMERATE_H */
 diff --git a/port/host/gl_ge.c b/port/host/gl_ge.c
-index 45e5afc..8c7e55e 100644
+index 45e5afc..53e59a4 100644
 --- a/port/host/gl_ge.c
 +++ b/port/host/gl_ge.c
 @@ -31,11 +31,15 @@
@@ -476,10 +549,11 @@ index 45e5afc..8c7e55e 100644
  static uint32_t g_vb_pos;                        /* in vertices */
  
  typedef struct {
-@@ -302,7 +319,10 @@ typedef struct {
+@@ -302,7 +319,11 @@ typedef struct {
      uint64_t check_frame;
      uint64_t last_use;
      uint64_t wstamp;                             /* changes whenever its pixels may change (gl_ge_present) */
++    uint64_t ngen;                               /* draws into it that did not sample it (self-sampling copy reuse) */
 +    int aa_pending;                              /* 3D drawn since its last anti-aliasing pass (aa_resolve) */
 +    int aa_seen3d, aa_lock;                      /* 3D since its last colour clear; its overlay began (no more AA) */
  } rt_entry;
@@ -487,7 +561,7 @@ index 45e5afc..8c7e55e 100644
  
  typedef struct {
      int used, cleared;
-@@ -316,12 +336,23 @@ typedef struct {
+@@ -316,12 +337,23 @@ typedef struct {
      uint64_t key, hash, check_frame, last_use;
      uint32_t w, h;
      GLuint tex;
@@ -511,12 +585,13 @@ index 45e5afc..8c7e55e 100644
  static uint32_t g_scratch_w, g_scratch_h;
  static uint64_t g_use;
  
-@@ -417,22 +448,22 @@ static void rows_clear(rt_entry *t, uint32_t y0, uint32_t y1) {
+@@ -417,22 +449,24 @@ static void rows_clear(rt_entry *t, uint32_t y0, uint32_t y1) {
  static const char *VS_SRC =
  GLSL_HEADER
  "uniform vec4 vp;\n"
 -"in vec4 a_p; in vec2 a_uv; in vec4 a_c;\n"
 -"out vec2 v_uv; out vec4 v_c;\n"
++"uniform vec4 DZ;\n"
 +"in vec4 a_p; in vec2 a_uv; in vec4 a_c; in float a_f;\n"
 +"out vec2 v_uv; out vec4 v_c; out float v_f;\n"
  "void main() {\n"
@@ -527,6 +602,7 @@ index 45e5afc..8c7e55e 100644
 +"  float nz = clamp(floor(a_p.z) / 65535.0, 0.0, 1.0);\n"     /* the GE's depth is a 16-bit integer, truncated */
  "  gl_Position = vec4(nx * w, ny * w, (nz * 2.0 - 1.0) * w, w);\n"     /* window depth = nz */
 -"  v_uv = a_uv * vp.zw; v_c = a_c / 255.0;\n"
++"  gl_Position.z = gl_Position.z * DZ.x + gl_Position.w * DZ.y;\n"     /* depth_fix: see detect_depth_mapping */
 +"  v_uv = a_uv * vp.zw; v_c = a_c / 255.0; v_f = a_f;\n"
  "}\n";
  
@@ -540,7 +616,7 @@ index 45e5afc..8c7e55e 100644
  "void main() {\n"
  "  vec4 c = v_c;\n"
  "  if (misc.x != 0u) { o_c = c; return; }\n"
-@@ -448,6 +479,7 @@ GLSL_HEADER
+@@ -448,6 +482,7 @@ GLSL_HEADER
  "    if (tf.w != 0u) rgb *= 2.0;\n"
  "    c = vec4(clamp(rgb, 0.0, 1.0), a);\n"
  "  }\n"
@@ -548,16 +624,17 @@ index 45e5afc..8c7e55e 100644
  "  if (at.x != 0u) {\n"
  "    uint ai = uint(round(c.a * 255.0)) & at.w; uint r = at.z & at.w; bool ok;\n"
  "    uint fn = at.y;\n"
-@@ -470,7 +502,7 @@ GLSL_HEADER
+@@ -470,7 +505,8 @@ GLSL_HEADER
   * pixel (GL_DEPTH_CLAMP). */
  static const char *TLVS_SRC =
  GLSL_HEADER
 -"uniform vec4 U[81]; uniform ivec4 LI[4]; uniform vec4 vp;\n"
 +"uniform vec4 U[81]; uniform ivec4 LI[4]; uniform vec4 vp; uniform vec4 fogp; out float v_f;\n"
++"uniform vec4 DZ;\n"
  "uniform usamplerBuffer VB;\n"
  "out vec2 v_uv; out vec4 v_c;\n"
  "uint wd(int a) { return texelFetch(VB, a >> 2).r; }\n"
-@@ -572,15 +604,21 @@ GLSL_HEADER
+@@ -572,15 +608,22 @@ GLSL_HEADER
  "    else s3 = nrm;\n"
  "    vec3 q3 = m43(10, s3);\n"
  "    float q = q3.z != 0.0 ? q3.z : 1.0;\n"
@@ -576,12 +653,13 @@ index 45e5afc..8c7e55e 100644
 +"  float zc = (cl.z * U[37].z + cl.w * U[38].z) * (2.0 / 65535.0) - cl.w;\n"
 +"  if (cl.w > 0.0) { float zw = clamp(floor(cl.z * U[37].z / cl.w + U[38].z), 0.0, 65535.0); zc = (zw * (2.0 / 65535.0) - 1.0) * cl.w; }\n"
 +"  gl_Position = vec4(cl.x * U[37].x * s2.x + cl.w * (U[38].x * s2.x - 1.0), cl.y * U[37].y * s2.y + cl.w * (U[38].y * s2.y - 1.0), zc, cl.w);\n"
++"  gl_Position.z = gl_Position.z * DZ.x + gl_Position.w * DZ.y;\n"
  "  v_uv = t * vp.zw; v_c = col / 255.0;\n"
 +"  v_f = fogp.z > 0.5 ? clamp((m43(3, wp).z + fogp.x) * fogp.y, 0.0, 1.0) : 1.0;\n"
  "}\n";
  
  /* One target's bytes as another target's pixels (d3d11.c XFER_SRC). */
-@@ -597,7 +635,8 @@ GLSL_HEADER
+@@ -597,7 +640,8 @@ GLSL_HEADER
  "uniform sampler2D Y;\n"
  "out vec4 o_c;\n"
  "uint ld(uint i) {\n"
@@ -591,7 +669,7 @@ index 45e5afc..8c7e55e 100644
  "  return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);\n"
  "}\n"
  "uint pack16(uint f, uint c) {\n"
-@@ -617,7 +656,7 @@ GLSL_HEADER
+@@ -617,7 +661,7 @@ GLSL_HEADER
  "}\n"
  "vec4 bytes4(uint w) { return vec4(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u), float(w >> 24)) / 255.0; }\n"
  "void main() {\n"
@@ -600,7 +678,7 @@ index 45e5afc..8c7e55e 100644
  "  uint A = dst.x + (y * dst.y + x) * dst.w;\n"
  "  if (A < rng.x || A + dst.w > rng.y) discard;\n"
  "  uint rel = A - src.x;\n"
-@@ -644,11 +683,54 @@ static uint64_t n_rb_reason[7];
+@@ -644,11 +688,54 @@ static uint64_t n_rb_reason[7];
  static int g_rb_reason;
  static void rt_readback_inner(rt_entry *t);
  static int trace_on(void);
@@ -655,7 +733,7 @@ index 45e5afc..8c7e55e 100644
  }
  
  static uint32_t *g_rb_buf;                       /* rows read back from a target */
-@@ -661,8 +743,12 @@ static const uint32_t *read_rows(const rt_entry *t, uint32_t y0, uint32_t y1) {
+@@ -661,8 +748,12 @@ static const uint32_t *read_rows(const rt_entry *t, uint32_t y0, uint32_t y1) {
          if (!p) return NULL;
          g_rb_buf = p; g_rb_cap = need;
      }
@@ -669,7 +747,7 @@ index 45e5afc..8c7e55e 100644
      return g_rb_buf;
  }
  
-@@ -715,8 +801,21 @@ static void rt_upload(rt_entry *t) {
+@@ -715,8 +806,21 @@ static void rt_upload(rt_entry *t) {
              px[y * t->stride + x] = c;
          }
      }
@@ -693,7 +771,7 @@ index 45e5afc..8c7e55e 100644
      free(px);
      uint32_t bytes = t->rows * t->stride * (uint32_t)bpp;
      if (t->off + bytes > VRAM_SIZE) bytes = VRAM_SIZE - t->off;
-@@ -765,7 +864,7 @@ static rt_entry *rt_get(uint32_t off, uint32_t stride, int fmt, uint32_t rows) {
+@@ -765,7 +869,7 @@ static rt_entry *rt_get(uint32_t off, uint32_t stride, int fmt, uint32_t rows) {
          }
          t->off = off; t->stride = stride; t->fmt = fmt;
          t->w = stride; t->h = 512;
@@ -702,7 +780,7 @@ index 45e5afc..8c7e55e 100644
          t->fbo = new_fbo(t->tex);
          if (!t->fbo) { if (t->tex) glDeleteTextures(1, &t->tex); memset(t, 0, sizeof *t); return NULL; }
          t->used = 1;
-@@ -813,7 +912,7 @@ static depth_entry *depth_get(uint32_t off, uint32_t w, uint32_t h) {
+@@ -813,7 +917,7 @@ static depth_entry *depth_get(uint32_t off, uint32_t w, uint32_t h) {
          }
          glGenRenderbuffers(1, &d->rb);
          glBindRenderbuffer(GL_RENDERBUFFER, d->rb);
@@ -711,7 +789,7 @@ index 45e5afc..8c7e55e 100644
          d->off = off; d->w = w; d->h = h; d->used = 1; d->cleared = 0;
      }
      d->last_use = ++g_use;
-@@ -902,6 +1001,8 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
+@@ -902,6 +1006,8 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
          g_rep_tex[slot].tex = new_texture((uint32_t)w, (uint32_t)h);
          glBindTexture(GL_TEXTURE_2D, g_rep_tex[slot].tex);
          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, img);
@@ -720,7 +798,7 @@ index 45e5afc..8c7e55e 100644
          n_tex_replaced++;
      }
      e.tex = g_rep_tex[slot].tex;
-@@ -909,6 +1010,228 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
+@@ -909,6 +1015,228 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
      return &e;
  }
  
@@ -949,7 +1027,7 @@ index 45e5afc..8c7e55e 100644
  static tex_entry *tex_get(const psp_gpu_state *st) {
      if (g_tex_source) {
          tex_entry *r = tex_replacement(st);
-@@ -916,9 +1239,9 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
+@@ -916,9 +1244,9 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
      }
      tex_entry *e = tex_find(st->tex_key);
      uint64_t f = frame_no();
@@ -961,7 +1039,7 @@ index 45e5afc..8c7e55e 100644
      if (!e) {
          for (int i = 0; i < MAX_TEX && !e; i++) if (!g_tex[i].used) e = &g_tex[i];
          if (!e) {
-@@ -937,9 +1260,13 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
+@@ -937,9 +1265,13 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
      glBindTexture(GL_TEXTURE_2D, e->tex);
      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)st->tex_w, (GLsizei)st->tex_h, GL_RGBA, GL_UNSIGNED_BYTE, px);
      free(px);
@@ -976,7 +1054,7 @@ index 45e5afc..8c7e55e 100644
  }
  
  /* ---- blend / depth / sampler state -------------------------------------------------------- */
-@@ -1008,14 +1335,25 @@ static void apply_depth(const psp_gpu_state *st, int have_depth) {
+@@ -1008,14 +1340,25 @@ static void apply_depth(const psp_gpu_state *st, int have_depth) {
      else { glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
  }
  
@@ -1006,7 +1084,49 @@ index 45e5afc..8c7e55e 100644
      }
      return g_samp[k];
  }
-@@ -1031,17 +1369,44 @@ static GLuint scratch_copy(const rt_entry *t) {
+@@ -1025,23 +1368,103 @@ static GLuint sampler(int linear, int cu, int cv) {
+ static int rt_resolve_copy(rt_entry *r);
+ static int xfer_enabled(void);
+ static int g_tex_self;                  /* the last texture_view sampled the target being drawn to */
+-
+-/* A copy of target t to sample while t is being drawn to. */
++/* Svaltus' warp: dozens of draws a frame that sample the screen they draw
++ * on. Each needs a copy of the whole screen first, and at high internal
++ * resolutions those copies alone overrun the GPU (smooth at 1x, 20-30 fps at
++ * 4x). While an effect that streams VRAM reads is running (the warp's own
++ * CPU pass, see the late readbacks below), those self-sampling draws are left
++ * out: the warp is not drawn, everything else is. psp2i.ini screen_warp=1 keeps
++ * drawing them. */
++int g_screen_warp = 2;
++static volatile uint64_t g_warp_frame = (uint64_t)-100;   /* last frame a streaming VRAM reader ran */
++static volatile uint32_t g_stream_ra;                    /* its call site, once known */
++static int g_skip_self;                          /* texture_view: this draw samples its own target -- skip it */
++static int g_fb_self;                            /* texture_view: this draw samples its own target in place (barrier, no copy) */
++static uint64_t n_self_fb;
++/* screen_warp=2 (default): the warp's pieces read the screen they draw on in
++ * place, as the PSP does, with a texture barrier before each so the pieces
++ * drawn before are visible -- no copies. 1: a copy per piece (slow at high
++ * resolutions). 0: the warp is left out. */
++static int self_in_place(void) { return g_screen_warp == 2 && p_glTextureBarrier; }
++static uint64_t n_self_skipped;
++static int warp_active(void) { return frame_no() - g_warp_frame <= 10; }
++
++/* A copy of target t to sample while t is being drawn to.
++ * Effects that sample the screen while drawing over it (Svaltus' warp: a
++ * grid of small draws, each reading the picture around where it draws) made
++ * this a whole-target copy per draw -- at 4x a 2048x2048 copy dozens of times a
++ * frame, which is what the GPU fell behind on. When the copy already holds
++ * this target from this frame and the draw's rows are known (2D draws), only
++ * those rows (and a margin around them, for the displacement) are refreshed. */
++static const rt_entry *g_scr_t;
++static GLuint g_scr_tex;
++static uint64_t g_scr_frame;
++static int g_hint_y0 = -1, g_hint_y1;                     /* rows the next draw writes (2D draws), else -1 */
++static uint64_t n_scr_full, n_scr_part, n_scr_reuse;
++static uint64_t g_scr_ngen, g_scr_ws;
++#define SCR_MARGIN 16
+ static GLuint scratch_copy(const rt_entry *t) {
++    int fresh = 0;
      if (!g_scratch || g_scratch_w != t->w || g_scratch_h != t->h) {
          if (g_scratch_fbo) glDeleteFramebuffers(1, &g_scratch_fbo);
          if (g_scratch) glDeleteTextures(1, &g_scratch);
@@ -1014,13 +1134,32 @@ index 45e5afc..8c7e55e 100644
 +        g_scratch = new_texture(t->w * (uint32_t)g_k, t->h * (uint32_t)g_k);
          g_scratch_fbo = new_fbo(g_scratch);
          g_scratch_w = t->w; g_scratch_h = t->h;
++        fresh = 1;
      }
      glDisable(GL_SCISSOR_TEST);                           /* blits obey the scissor */
      glBindFramebuffer(GL_READ_FRAMEBUFFER, t->fbo);
      glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_scratch_fbo);
 -    glBlitFramebuffer(0, 0, (GLint)t->w, (GLint)t->h, 0, 0, (GLint)t->w, (GLint)t->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 +    const GLint sw = (GLint)t->w * g_k, sh = (GLint)t->h * g_k;
-+    glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++    const uint64_t now = frame_no();
++    if (!fresh && g_scr_t == t && g_scr_tex == t->tex && g_scr_ngen == t->ngen && g_scr_ws == t->wstamp) {
++        /* Nothing but self-sampling draws since the last copy (a warp or ripple
++         * drawn as many pieces): they all sample the picture as it was before
++         * the effect, which is what it distorts -- no copy. */
++        n_scr_reuse++;
++        return g_scratch;
++    }
++    if (!fresh && g_scr_t == t && g_scr_tex == t->tex && g_scr_frame == now && g_hint_y0 >= 0) {
++        GLint y0 = g_hint_y0 - SCR_MARGIN, y1 = g_hint_y1 + SCR_MARGIN;
++        if (y0 < 0) y0 = 0;
++        if (y1 > (GLint)t->h) y1 = (GLint)t->h;
++        if (y0 < y1) glBlitFramebuffer(0, y0 * g_k, sw, y1 * g_k, 0, y0 * g_k, sw, y1 * g_k, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++        n_scr_part++;
++    } else {
++        glBlitFramebuffer(0, 0, sw, sh, 0, 0, sw, sh, GL_COLOR_BUFFER_BIT, GL_NEAREST);
++        n_scr_full++;
++    }
++    g_scr_t = t; g_scr_tex = t->tex; g_scr_frame = now; g_scr_ngen = t->ngen; g_scr_ws = t->wstamp;
      return g_scratch;
  }
  
@@ -1053,18 +1192,26 @@ index 45e5afc..8c7e55e 100644
  static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scale[2]) {
      const uint32_t toff = vram_off(st->tex_addr);
      const int in_vram = (st->tex_addr & 0x0F000000u) == 0x04000000u;
-@@ -1055,6 +1420,7 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
+@@ -1055,6 +1478,11 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
                  scale[0] = 1.0f / (float)r->w;
                  scale[1] = 1.0f / (float)r->h;
                  if (r == target) g_tex_self = 1;
++                if (r == target) {
++                    if (self_in_place()) { g_fb_self = 1; aa_resolve(r); return r->tex; }   /* any effect: in place */
++                    if (g_screen_warp == 0 && warp_active()) { g_skip_self = 1; return r->tex; }
++                }
 +                aa_resolve(r);
                  return r != target ? r->tex : scratch_copy(r);
              }
          }
-@@ -1067,11 +1433,21 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
+@@ -1067,11 +1495,25 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
                  scale[0] = 1.0f / (float)t->w;
                  scale[1] = 1.0f / (float)t->h;
                  if (t == target) g_tex_self = 1;
++                if (t == target) {
++                    if (self_in_place()) { g_fb_self = 1; aa_resolve(t); return t->tex; }   /* any effect: in place */
++                    if (g_screen_warp == 0 && warp_active()) { g_skip_self = 1; return t->tex; }
++                }
 +                aa_resolve(t);
                  return t != target ? t->tex : scratch_copy(t);
              }
@@ -1083,7 +1230,7 @@ index 45e5afc..8c7e55e 100644
      tex_entry *e = tex_get(st);
      scale[0] = 1.0f / (float)st->tex_w;
      scale[1] = 1.0f / (float)st->tex_h;
-@@ -1121,9 +1497,9 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
+@@ -1121,9 +1563,9 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
      uint32_t y0 = (i0 - t->off) / rt, y1 = (i1 - t->off + rt - 1) / rt;
      if (y1 > t->h) y1 = t->h;
      glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
@@ -1095,7 +1242,7 @@ index 45e5afc..8c7e55e 100644
      glDisable(GL_BLEND);
      glDisable(GL_DEPTH_TEST);
      glDepthMask(GL_FALSE);
-@@ -1131,7 +1507,7 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
+@@ -1131,7 +1573,7 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
      glUseProgram(g_xprog);
      glUniform4ui(u_xdst, t->off, t->stride, (GLuint)t->fmt, (GLuint)bpp_of(t->fmt));
      glUniform4ui(u_xsrc, o->off, o->stride, (GLuint)o->fmt, (GLuint)bpp_of(o->fmt));
@@ -1104,7 +1251,7 @@ index 45e5afc..8c7e55e 100644
      glActiveTexture(GL_TEXTURE0 + 1);
      glBindTexture(GL_TEXTURE_2D, o->tex);
      glBindSampler(1, 0);
-@@ -1174,7 +1550,8 @@ static int rt_resolve_copy(rt_entry *r) {
+@@ -1174,7 +1616,8 @@ static int rt_resolve_copy(rt_entry *r) {
  
  /* ---- the draw ------------------------------------------------------------------------------------ */
  
@@ -1114,7 +1261,7 @@ index 45e5afc..8c7e55e 100644
  static draw_prog g_dp, g_tlp;           /* screen-space vertices (VS_SRC); the vertex work on the GPU (TLVS_SRC) */
  static GLint  u_tl_u, u_tl_li;
  /* The uniforms last sent, in groups that change independently (render.h
-@@ -1229,6 +1606,22 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
+@@ -1229,6 +1672,22 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
          }
      }
  
@@ -1137,7 +1284,7 @@ index 45e5afc..8c7e55e 100644
      depth_entry *d = NULL;
      if (st->zb_stride && (st->ztest || (st->clear && (st->clear_which & 4))))
          d = depth_get(vram_off(st->zb_addr), t->w, t->h);
-@@ -1249,9 +1642,9 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
+@@ -1249,9 +1708,9 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
  static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLuint tex, const draw_prog *p,
                         const float uvs[2]) {
      bind_target(t, d);
@@ -1149,7 +1296,7 @@ index 45e5afc..8c7e55e 100644
      int approx = 0;
      apply_blend(st, &approx);
      if (approx) n_approx++;
-@@ -1264,9 +1657,20 @@ static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLu
+@@ -1264,13 +1723,25 @@ static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLu
      glUniform4ui(p->tf, (GLuint)(st->tex != 0), (GLuint)st->tfunc, (GLuint)st->trgba, (GLuint)st->tdbl);
      glUniform4ui(p->at, (GLuint)(st->atest && !st->clear), (GLuint)st->afunc, st->aref, st->amask);
      glUniform4ui(p->misc, (GLuint)st->clear, 0, 0, 0);
@@ -1171,16 +1318,62 @@ index 45e5afc..8c7e55e 100644
  }
  
  /* Rows a draw may have written: the scissor, narrowed to [ymin, ymax]. */
-@@ -1284,6 +1688,8 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+ static void draw_rows(rt_entry *t, const psp_gpu_state *st, float ymin, float ymax) {
++    if (!g_tex_self) t->ngen++;
+     int y0 = (int)ymin - 1, y1 = (int)ymax + 2;
+     if (y0 < st->sy0) y0 = st->sy0;
+     if (y1 > st->sy1 + 1) y1 = st->sy1 + 1;
+@@ -1284,8 +1755,24 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
      depth_entry *d;
      GLuint tex;
      float uvs[2];
 +    g_draw_persp = 0;
++    g_tex_self = 0;
 +    for (int i = 0; i < nverts && !g_draw_persp; i++) g_draw_persp = v[i].rhw != 1.0f;
++    if (!g_draw_persp) {                                   /* 2D: the rows it writes, for a partial self-copy */
++        float y0 = 1e9f, y1 = -1e9f;
++        for (int i = 0; i < nverts; i++) { if (v[i].y < y0) y0 = v[i].y; if (v[i].y > y1) y1 = v[i].y; }
++        g_hint_y0 = y0 < 0 ? 0 : (int)y0; g_hint_y1 = (int)y1 + 2;
++        if (g_hint_y0 < st->sy0) g_hint_y0 = st->sy0;
++        if (g_hint_y1 > st->sy1 + 1) g_hint_y1 = st->sy1 + 1;
++        if (g_hint_y1 <= g_hint_y0) g_hint_y0 = -1;
++    }
++    g_skip_self = 0; g_fb_self = 0;
      rt_entry *t = draw_target(st, &d, &tex, uvs);
++    g_hint_y0 = -1;
      if (!t) return 1;
++    if (g_skip_self) { g_skip_self = 0; n_self_skipped++; return 0; }
++    const int fb = g_fb_self;
++    g_fb_self = 0;
  
-@@ -1465,6 +1871,10 @@ static int gl_draw_tl(const psp_gpu_state *st, const psp_gpu_tl *tl) {
+     /* Vertices into the ring. glBufferSubData, not glMapBufferRange: a map
+      * hands memory back to the caller, which makes a threaded driver (NVIDIA's
+@@ -1323,6 +1810,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+ 
+     draw_state(st, t, d, tex, &g_dp, uvs);
+     glBindVertexArray(g_vao);
++    if (fb) { p_glTextureBarrier(); n_self_fb++; }
+     glDrawArrays(GL_TRIANGLES, first, nverts);
+ 
+     float ymin = 1e9f, ymax = -1e9f;
+@@ -1354,7 +1842,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+ static uint8_t  g_tlb_v[TLB_VBYTES];
+ static uint32_t g_tlb_i[TLB_IDX];
+ static struct {
+-    int on, self, cull;
++    int on, self, fb, cull;
+     psp_gpu_state st;
+     float u[PSP_TL_NU * 4];
+     int32_t i[PSP_TL_NI * 4];            /* with the misalignment (LAYOUT0.y) zeroed */
+@@ -1415,6 +1903,7 @@ static void tl_flush(void) {
+         glFrontFace(GL_CCW);
+         glCullFace(B.cull == 1 ? GL_FRONT : GL_BACK);
+     }
++    if (B.fb) { p_glTextureBarrier(); n_self_fb++; }
+     glDrawElements(GL_TRIANGLES, B.nidx, GL_UNSIGNED_INT, (const void *)(uintptr_t)ifirst);
+     if (B.cull) glDisable(GL_CULL_FACE);
+     n_tl_gl_draws++;
+@@ -1465,10 +1954,18 @@ static int gl_draw_tl(const psp_gpu_state *st, const psp_gpu_tl *tl) {
      GLuint tex;
      float uvs[2];
      g_tex_self = 0;
@@ -1188,10 +1381,18 @@ index 45e5afc..8c7e55e 100644
 +        const float *w = tl->u + 4 * (PSP_TL_U_PROJ + 3);
 +        g_draw_persp = fabsf(w[0]) + fabsf(w[1]) + fabsf(w[2]) > 1e-6f;
 +    }
++    g_skip_self = 0; g_fb_self = 0;
      rt_entry *t = draw_target(st, &d, &tex, uvs);
      if (!t) return 1;
++    if (g_skip_self) { g_skip_self = 0; n_self_skipped++; return 0; }
      B.on = 1;
-@@ -1504,6 +1914,33 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
+     B.self = g_tex_self;
++    B.fb = g_fb_self;
++    g_fb_self = 0;
+     B.cull = tl->cull;
+     B.st = *st;
+     memcpy(B.u, tl->u, sizeof B.u);
+@@ -1504,6 +2001,206 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
              g_rt[i].check_frame = (uint64_t)-1;
  }
  
@@ -1207,8 +1408,29 @@ index 45e5afc..8c7e55e 100644
 +                       g_rbc[k].aoff = g_access_off; g_rbc[k].asize = g_access_size; }
 +    g_rbc[k].n++;
 +}
++static uint64_t g_arb_count, g_arb_refused, g_arb_notready, g_arb_started;
++static uint64_t g_arb_max_us, g_arbq_max_us;   /* late readbacks: longest wait + copy into VRAM, longest queueing (log) */
 +void gl_ge_readback_census(char *out, size_t cap) {
 +    size_t len = 0; out[0] = 0;
++    if (n_self_fb) {
++        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "%llu screen-warp draws read the screen in place; ", (unsigned long long)n_self_fb);
++        n_self_fb = 0;
++    }
++    if (n_self_skipped) {
++        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "%llu screen-warp draws left out; ", (unsigned long long)n_self_skipped);
++        n_self_skipped = 0;
++    }
++    if (n_scr_full || n_scr_part || n_scr_reuse) {
++        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "self-sampling copies %llu whole, %llu rows only, %llu reused; ",
++                                (unsigned long long)n_scr_full, (unsigned long long)n_scr_part, (unsigned long long)n_scr_reuse);
++        n_scr_full = n_scr_part = n_scr_reuse = 0;
++    }
++    if (g_arb_count || g_arb_refused || g_arb_started) {
++        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "%llu served late (%llu with the copy not ready yet; longest %.1f ms, queueing %.1f ms), %llu started without a wait, %llu read at once; ",
++                               (unsigned long long)g_arb_count, (unsigned long long)g_arb_notready,
++                               g_arb_max_us / 1000.0, g_arbq_max_us / 1000.0, (unsigned long long)g_arb_started, (unsigned long long)g_arb_refused);
++        g_arb_count = g_arb_refused = g_arb_notready = g_arb_started = 0; g_arb_max_us = g_arbq_max_us = 0;
++    }
 +    for (int r = 0; r < 4; r++) {
 +        int b = -1;
 +        for (int k = 0; k < 16; k++) if (g_rbc[k].n && (b < 0 || g_rbc[k].n > g_rbc[b].n)) b = k;
@@ -1222,28 +1444,216 @@ index 45e5afc..8c7e55e 100644
 +    memset(g_rbc, 0, sizeof g_rbc);
 +}
 +
++/* ---- late readbacks for effects that sample a drawn target every frame -------------
++ * Some effects read a target the GPU drew back with the CPU each frame -- the
++ * warp/distortion around Svaltus samples its 512x512 mask (0x08ADCAF0, reads
++ * from ra 08ADCB28) -- and a plain readback stalls on the GPU for ~25 ms each
++ * time. For a call site that does this frame after frame, the read is served
++ * from a copy queued (asynchronously, into a pixel buffer) at the previous
++ * access instead, and a new copy is queued for the next one: the effect sees
++ * its mask one frame late, which does not show, and nothing waits. */
++#define ARB_N 4
++static struct { GLuint pbo; GLsync fence; const uint32_t *map; uint32_t off, w, h, stride; int fmt; size_t bytes; uint64_t frame; } g_arb[ARB_N];
++static struct { uint32_t ra; uint64_t last; uint32_t streak; int sticky; } g_arb_site[8];
++int g_async_readback = 1;
++                 /* ini async_readback= */
++
++static int arb_site_streaming(uint32_t ra) {
++    if (!g_async_readback || !ra) return 0;
++    const uint64_t now = frame_no();
++    int k = 0;
++    while (k < 8 && g_arb_site[k].ra && g_arb_site[k].ra != ra) k++;
++    if (k == 8) { k = 0; for (int j = 1; j < 8; j++) if (g_arb_site[j].last < g_arb_site[k].last) k = j; g_arb_site[k].ra = 0; }
++    if (!g_arb_site[k].ra) { g_arb_site[k].ra = ra; g_arb_site[k].last = now; g_arb_site[k].streak = 1; g_arb_site[k].sticky = 0; return 0; }
++    if (now != g_arb_site[k].last) {
++        g_arb_site[k].streak = now - g_arb_site[k].last <= 12 ? g_arb_site[k].streak + 1 : 1;
++        g_arb_site[k].last = now;
++    }
++    if (g_arb_site[k].streak >= 3) { g_arb_site[k].sticky = 1; g_stream_ra = ra; }
++    return g_arb_site[k].sticky ? 2 : 0;      /* 2: a site seen streaming before -- late from its first read */
++}
++
++static void rt_mark_synced(rt_entry *t) {
++    uint8_t *v = vram();
++    t->dirty = 0;
++    t->dy0 = t->dy1 = 0;
++    memset(t->drow, 0, sizeof t->drow);
++    uint32_t bytes = t->rows * t->stride * (uint32_t)bpp_of(t->fmt);
++    if (t->off + bytes > VRAM_SIZE) bytes = VRAM_SIZE - t->off;
++    t->synced_hash = hash_bytes(v + t->off, bytes);
++    for (int i = 0; i < MAX_RT; i++)
++        if (g_rt[i].used && &g_rt[i] != t && overlaps(t->off, t->off + bytes, g_rt[i].off, rt_end(&g_rt[i])))
++            g_rt[i].check_frame = (uint64_t)-1;
++}
++
++/* 1 if t was served late (VRAM now holds its previous copy), 0 to read it back as usual. */
++/* Rows of t that lie inside VRAM (a 512x512 target near the top of it runs past the end). */
++static uint32_t late_rows(const rt_entry *t) {
++    const uint32_t row = t->stride * (uint32_t)bpp_of(t->fmt);
++    if (!row || t->off >= VRAM_SIZE) return 0;
++    const uint32_t fit = (VRAM_SIZE - t->off) / row;
++    return t->h < fit ? t->h : fit;
++}
++/* A slot's pixel buffer, kept mapped for good (persistent, coherent): mapping
++ * a buffer each time made zink wait for the GPU (~25 ms), which was the
++ * whole stall. Returns the mapping or NULL. */
++static const uint32_t *arb_buffer(int k, size_t bytes) {
++    if (g_arb[k].pbo && g_arb[k].bytes == bytes && g_arb[k].map) return g_arb[k].map;
++    if (g_arb[k].pbo) {
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, g_arb[k].pbo);
++        if (g_arb[k].map) glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
++        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++        glDeleteBuffers(1, &g_arb[k].pbo);
++        g_arb[k].pbo = 0;
++    }
++    if (g_arb[k].fence) { glDeleteSync(g_arb[k].fence); g_arb[k].fence = NULL; }
++    g_arb[k].map = NULL; g_arb[k].bytes = 0;
++    if (!p_glBufferStorage) return NULL;
++    glGenBuffers(1, &g_arb[k].pbo);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, g_arb[k].pbo);
++    const GLbitfield f = GL_MAP_READ_BIT | GL_MAP_PERSISTENT_BIT | GL_MAP_COHERENT_BIT;
++    glBufferStorage(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, f);
++    g_arb[k].map = (const uint32_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)bytes, f);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    if (!g_arb[k].map) { glDeleteBuffers(1, &g_arb[k].pbo); g_arb[k].pbo = 0; return NULL; }
++    g_arb[k].bytes = bytes;
++    return g_arb[k].map;
++}
++
++static int arb_find(const rt_entry *t, uint32_t w, uint32_t h) {
++    for (int i = 0; i < ARB_N; i++)
++        if (g_arb[i].pbo && g_arb[i].off == t->off && g_arb[i].w == w && g_arb[i].h == h && g_arb[i].fmt == t->fmt && g_arb[i].stride == t->stride) return i;
++    return -1;
++}
++
++/* Copy t's rows 0..h into slot k's buffer (on the GPU), fenced. */
++static void arb_queue(int k, const rt_entry *t, uint32_t w, uint32_t h) {
++    const GLuint src = native_fbo(t, 0, h);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, g_arb[k].pbo);
++    glBindFramebuffer(GL_READ_FRAMEBUFFER, src);
++    glReadPixels(0, 0, (GLsizei)w, (GLsizei)h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)0);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    if (g_arb[k].fence) glDeleteSync(g_arb[k].fence);
++    g_arb[k].fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
++    g_arb[k].frame = frame_no();
++    glFlush();
++}
++
++static int rt_readback_late(rt_entry *t) {
++    const uint32_t h = late_rows(t), w = t->w;
++    if (!w || !h || w > t->stride) return 0;
++    const uint64_t now = frame_no();
++    const int k = arb_find(t, w, h);
++    if (k < 0 || !g_arb[k].fence || !g_arb[k].map || now - g_arb[k].frame > 12) return 0;   /* first time (or too old): read it now */
++    gl_ge_stage = "late readback: check";
++    const uint64_t t0 = psp_sched_now_us();
++    const GLenum r = glClientWaitSync(g_arb[k].fence, 0, 0);     /* never waits */
++    if (r == GL_TIMEOUT_EXPIRED) {                                 /* not done yet: VRAM keeps the copy before */
++        g_arb_notready++;
++        gl_ge_stage = "idle";
++        rt_mark_synced(t);
++        g_arb_count++;
++        return 1;
++    }
++    if (r == GL_WAIT_FAILED) { gl_ge_stage = "idle"; return 0; }
++    {   /* copy the finished buffer into VRAM: only rows the GPU drew (the rest of the range is other data, textures) */
++        const uint32_t *m = g_arb[k].map;
++        uint8_t *v = vram();
++        const int bpp = bpp_of(t->fmt);
++        const uint32_t y1 = t->dy1 < h ? t->dy1 : h;
++        for (uint32_t y = t->dy0; y < y1; y++) {
++            if (!row_dirty(t, y)) continue;
++            uint8_t *d = v + t->off + y * t->stride * (uint32_t)bpp;
++            const uint32_t *src = m + (size_t)y * w;
++            if (bpp == 4) memcpy(d, src, (size_t)w * 4);
++            else for (uint32_t x = 0; x < w; x++) { const uint16_t p = pack16(t->fmt, src[x]); memcpy(d + x * 2, &p, 2); }
++        }
++    }
++    const uint64_t dt = psp_sched_now_us() - t0;
++    if (dt > g_arb_max_us) g_arb_max_us = dt;
++    gl_ge_stage = "late readback: queue";
++    const uint64_t tq = psp_sched_now_us();
++    arb_queue(k, t, w, h);                                         /* the next copy, from what is drawn now */
++    { const uint64_t dq = psp_sched_now_us() - tq; if (dq > g_arbq_max_us) g_arbq_max_us = dq; }
++    gl_ge_stage = "idle";
++    rt_mark_synced(t);
++    g_arb_count++;
++    return 1;
++}
++
++/* After a plain readback of a streaming site's target: queue a copy for next time. */
++static int rt_queue_late(const rt_entry *t) {
++    const uint32_t h = late_rows(t), w = t->w;
++    if (!w || !h || w > t->stride) return 0;
++    int k = arb_find(t, w, h);
++    if (k < 0) {
++        k = 0;
++        for (int i = 0; i < ARB_N; i++) { if (!g_arb[i].pbo) { k = i; break; } if (g_arb[i].frame < g_arb[k].frame) k = i; }
++        g_arb[k].off = t->off; g_arb[k].w = w; g_arb[k].h = h; g_arb[k].fmt = t->fmt; g_arb[k].stride = t->stride;
++    }
++    if (!arb_buffer(k, (size_t)w * h * 4)) return 0;
++    arb_queue(k, t, w, h);
++    return 1;
++}
++
  static void gl_cpu_access(uint32_t off, uint32_t size) {
      const uint32_t a0 = off, a1 = off + size > VRAM_SIZE ? VRAM_SIZE : off + size;
      if (a0 >= a1) return;
-@@ -1516,7 +1953,7 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
+@@ -1516,7 +2213,24 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
      if (dirty) {
          for (int i = 0; i < MAX_RT; i++)
              if (g_rt[i].used && g_rt[i].dirty && overlaps(a0, a1, g_rt[i].off, rt_end(&g_rt[i])))
 -                { g_rb_reason = 6; rt_readback(&g_rt[i]); g_rt[i].check_frame = (uint64_t)-1; }
-+                { g_rb_reason = 6; rb_census_note(&g_rt[i]); rt_readback(&g_rt[i]); g_rt[i].check_frame = (uint64_t)-1; }
++                {
++                    g_rb_reason = 6;
++                    rb_census_note(&g_rt[i]);
++                    const int late = arb_site_streaming(g_access_ra);
++                    if (late) g_warp_frame = frame_no();
++                    if (!(late && rt_readback_late(&g_rt[i]))) {
++                        if (late && rt_queue_late(&g_rt[i])) {
++                            /* a known streaming site with no copy in flight (the effect just started):
++                             * queue one and leave VRAM as it is this once, rather than stall */
++                            rt_mark_synced(&g_rt[i]);
++                            g_arb_started++;
++                        } else {
++                            if (late) g_arb_refused++;
++                            rt_readback(&g_rt[i]);
++                        }
++                    }
++                    g_rt[i].check_frame = (uint64_t)-1;
++                }
          memset(g_pg_dirty + p0, 0, p1 - p0 + 1);
          for (int i = 0; i < MAX_RT; i++) {
              const rt_entry *t = &g_rt[i];
-@@ -1569,7 +2006,7 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
+@@ -1569,10 +2283,16 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
      }
  }
  static void gl_vram_hook(uint32_t off, uint32_t size) {
 -    if (!psp_ge_threaded() || psp_ge_on_thread()) { gl_cpu_access(off, size); return; }
+-    {   /* how long game accesses to VRAM wait for the GE thread, and from where (perf line) */
++    if (g_stream_ra && psp_cpu.r[31] == g_stream_ra) g_warp_frame = frame_no();   /* the warp's CPU pass is running */
 +    if (!psp_ge_threaded() || psp_ge_on_thread()) { g_access_ra = psp_cpu.r[31]; g_access_off = off; g_access_size = size; gl_cpu_access(off, size); return; }
-     {   /* how long game accesses to VRAM wait for the GE thread, and from where (perf line) */
++    /* Nothing handed to the GE thread since it was last seen idle: its page
++     * flags cannot have changed, so no wait. Effects that read VRAM a word at a
++     * time (Svaltus' warp samples thousands of points a frame) otherwise paid a
++     * lock and a wait for every single read. */
++    static uint64_t idle_at = (uint64_t)-1;
++    if (psp_ge_pushed() != idle_at) {   /* how long game accesses to VRAM wait for the GE thread, and from where (perf line) */
          const uint64_t t0 = psp_sched_now_us();
-         psp_ge_wait_idle();
-@@ -1589,6 +2026,7 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
+-        psp_ge_wait_idle();
++        const uint64_t at = psp_ge_wait_idle_count();
+         const uint64_t dt = psp_sched_now_us() - t0;
+         if (dt >= 20) {
+             const uint32_t ra = psp_cpu.r[31];
+@@ -1582,6 +2302,7 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
+             if (k == 8) { k = 0; for (int j = 1; j < 8; j++) if (g_vw[j].us < g_vw[k].us) k = j; g_vw[k].ra = ra; g_vw[k].n = 0; g_vw[k].us = 0; }
+             g_vw[k].ra = ra; g_vw[k].n++; g_vw[k].us += dt;
+         }
++        idle_at = at;                      /* idle then; any work handed over since changes the count */
+     }
+     const uint32_t a1 = off + size > VRAM_SIZE ? VRAM_SIZE : off + size;
+     if (off >= a1) return;
+@@ -1589,6 +2310,7 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
      for (uint32_t p = off >> PG_SHIFT; p <= (a1 - 1) >> PG_SHIFT; p++) hit |= g_pg_dirty[p] | g_pg_armed[p];
      if (!hit) return;
      uint32_t a[2] = { off, size };
@@ -1251,7 +1661,7 @@ index 45e5afc..8c7e55e 100644
      n_cpu_access_calls++;
      psp_ge_call(cpu_access_job, a, 1);
  }
-@@ -1637,7 +2075,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1637,7 +2359,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          if (!g_pbo[k]) glGenBuffers(1, &g_pbo[k]);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, g_pbo[k]);
          if (g_pbo_bytes[k] != bytes) { glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ); g_pbo_bytes[k] = bytes; }
@@ -1262,7 +1672,7 @@ index 45e5afc..8c7e55e 100644
          glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)0);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
          fence_drop(k);
-@@ -1656,10 +2096,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1656,10 +2380,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          for (int k = 0; k < PRESENT_RING; k++)
              if (g_present_pending[k] == 1 && (best < 0 || g_present_seq[k] > g_present_seq[best])) best = k;
          if (best < 0) break;
@@ -1275,7 +1685,7 @@ index 45e5afc..8c7e55e 100644
          const uint8_t *m = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)g_pbo_bytes[best], GL_MAP_READ_BIT);
          if (!m) { glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); break; }
          static uint32_t lut[4][3][256];
-@@ -1785,6 +2227,71 @@ static int blit_ready(void) {
+@@ -1785,6 +2511,71 @@ static int blit_ready(void) {
      return 1;
  }
  
@@ -1347,7 +1757,7 @@ index 45e5afc..8c7e55e 100644
  /* The texture bound to unit 0 (tw x th texels), its top-left sx x sy part --
   * a frame fw pixels wide -- into the window, post-processed (postfx.h). */
  static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y, int vw, int vh, int cw, int ch) {
-@@ -1805,7 +2312,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
+@@ -1805,7 +2596,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
      glUniform4f(u_bp0, p0[0], p0[1], p0[2], p0[3]);
      glUniform4f(u_bp1, p1[0], p1[1], p1[2], p1[3]);
      glUniform4f(u_bts, (float)tw, (float)th, 0.0f, 0.0f);
@@ -1356,7 +1766,7 @@ index 45e5afc..8c7e55e 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
  }
-@@ -1820,9 +2327,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
+@@ -1820,9 +2611,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
      if (!blit_ready() || (addr & 0x0F000000u) != 0x04000000u) return 0;
      rt_entry *t = rt_find(vram_off(addr), stride, fmt);
      if (!t || !t->dirty || t->w < (uint32_t)w || t->h < (uint32_t)h) return 0;
@@ -1368,7 +1778,7 @@ index 45e5afc..8c7e55e 100644
      n_present_direct++;
      return 1;
  }
-@@ -1855,7 +2363,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
+@@ -1855,7 +2647,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
      glUseProgram(g_bprog);
      glUniform4f(u_bscale, 1.0f, 1.0f, 0.0f, 0.0f);
      blit_plain();
@@ -1377,7 +1787,7 @@ index 45e5afc..8c7e55e 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
      return 0;
-@@ -1887,7 +2395,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
+@@ -1887,7 +2679,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
  
  /* ---- setup ------------------------------------------------------------------------------------------- */
  
@@ -1402,7 +1812,7 @@ index 45e5afc..8c7e55e 100644
  
  static void prog_uniforms(draw_prog *p) {
      p->vp = glGetUniformLocation(p->prog, "vp");
-@@ -1895,6 +2419,8 @@ static void prog_uniforms(draw_prog *p) {
+@@ -1895,12 +2703,15 @@ static void prog_uniforms(draw_prog *p) {
      p->tf = glGetUniformLocation(p->prog, "tf");
      p->at = glGetUniformLocation(p->prog, "at");
      p->misc = glGetUniformLocation(p->prog, "misc");
@@ -1411,7 +1821,22 @@ index 45e5afc..8c7e55e 100644
      glUseProgram(p->prog);
      glUniform1i(glGetUniformLocation(p->prog, "T"), 0);
  }
-@@ -1943,11 +2469,15 @@ static void tl_init(void) {
+ 
+ /* The vertex work on the GPU (gl_draw_tl), when the context has what it
+  * needs: buffer textures and the optional entry points (gl_load.h). */
++static void apply_dz(GLuint prog);
+ static void tl_init(void) {
+ #ifndef PSP2I_GLES
+     if (!p_glTexBuffer || !p_glUniform4fv || !p_glUniform4iv || !p_glDrawElements || !p_glCullFace || !p_glFrontFace) {
+@@ -1909,6 +2720,7 @@ static void tl_init(void) {
+     }
+     g_tlp.prog = gl_program("ge vertex work", TLVS_SRC, FS_SRC);
+     if (!g_tlp.prog) { fprintf(stderr, "gl: the vertex work stays on the CPU\n"); return; }
++    apply_dz(g_tlp.prog);
+     prog_uniforms(&g_tlp);
+     u_tl_u = glGetUniformLocation(g_tlp.prog, "U");
+     for (int k = 0; k < 4; k++) {
+@@ -1943,14 +2755,86 @@ static void tl_init(void) {
      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)TLIB_BYTES, NULL, GL_STREAM_DRAW);
      glBindVertexArray(0);
      if (glGetError() != GL_NO_ERROR) { fprintf(stderr, "gl: vertex work setup failed; it stays on the CPU\n"); g_tlp.prog = 0; return; }
@@ -1425,10 +1850,81 @@ index 45e5afc..8c7e55e 100644
 +void gl_ge_set_scale(int k) { g_k = k < 1 ? 1 : k > 8 ? 8 : k; }
 +int  gl_ge_scale(void) { return g_k; }
 +
++/* Some driver stacks (zink on the Switch 2's OunceVK, seen Nov 2026) apply
++ * GL's -1..1 -> 0..1 depth conversion twice: a vertex at z/w = 0 lands at
++ * depth 0.75 instead of 0.5, every depth is squeezed into 0.5..1, and half
++ * the 16-bit precision is gone -- layers the game keeps one step apart (the
++ * full map's explored areas, the minimap) tie and vanish. Measured once at
++ * start-up with a 1-pixel draw; when doubled, the vertex shaders pre-correct
++ * (z' = 2z - w) so the stored depth is the GE's again. */
++static float g_dz_a = 1.0f, g_dz_b = 0.0f;
++static const char *DZVS_SRC =
++GLSL_HEADER
++"void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
++static const char *DZFS_SRC =
++GLSL_HEADER
++"out vec4 o_c; void main() { o_c = vec4(1.0); }\n";
++static void detect_depth_mapping(void) {
++    GLuint prog = gl_program("depth check", DZVS_SRC, DZFS_SRC);
++    if (!prog) return;
++    GLuint fbo = 0, rb = 0, crb = 0, vao = 0;
++    glGenFramebuffers(1, &fbo);
++    glGenRenderbuffers(1, &rb);
++    glGenRenderbuffers(1, &crb);
++    glBindRenderbuffer(GL_RENDERBUFFER, rb);
++    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, 4, 4);
++    glBindRenderbuffer(GL_RENDERBUFFER, crb);
++    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 4, 4);
++    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, crb);
++    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rb);
++    float d = -1.0f;
++    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
++        glViewport(0, 0, 4, 4);
++        glDisable(GL_SCISSOR_TEST);
++        glDisable(GL_BLEND);
++        glDisable(GL_CULL_FACE);
++        glEnable(GL_DEPTH_TEST);
++        glDepthFunc(GL_ALWAYS);
++        glDepthMask(GL_TRUE);
++        glClearDepth(0.0);
++        glClear(GL_DEPTH_BUFFER_BIT);
++        glGenVertexArrays(1, &vao);
++        glBindVertexArray(vao);
++        glUseProgram(prog);
++        glDrawArrays(GL_TRIANGLES, 0, 3);
++        glPixelStorei(GL_PACK_ALIGNMENT, 1);
++        glReadPixels(1, 1, 1, 1, 0x1902 /* GL_DEPTH_COMPONENT */, GL_FLOAT, &d);
++        if (glGetError() != GL_NO_ERROR) d = -1.0f;
++        glBindVertexArray(0);
++    }
++    glBindFramebuffer(GL_FRAMEBUFFER, 0);
++    glDeleteFramebuffers(1, &fbo);
++    glDeleteRenderbuffers(1, &rb);
++    glDeleteRenderbuffers(1, &crb);
++    glUseProgram(0);
++    if (d > 0.70f && d < 0.80f) { g_dz_a = 2.0f; g_dz_b = -1.0f; }
++    fprintf(stderr, "gl: depth check: z 0 stored as %.4f (%s)\n", d,
++            g_dz_a != 1.0f ? "converted twice by the driver; corrected" : d > 0.45f && d < 0.55f ? "as expected" : "unexpected; left alone");
++}
++static void apply_dz(GLuint prog) {
++    if (!prog) return;
++    const GLint loc = glGetUniformLocation(prog, "DZ");
++    if (loc < 0) return;
++    glUseProgram(prog);
++    p_glUniform4f(loc, g_dz_a, g_dz_b, 0.0f, 0.0f);
++    glUseProgram(0);
++}
++
  int gl_ge_init(void) {
++    detect_depth_mapping();
      g_prog = gl_program("ge", VS_SRC, FS_SRC);
      if (!g_prog) return -1;
-@@ -1972,9 +2502,11 @@ int gl_ge_init(void) {
++    apply_dz(g_prog);
+     g_dp.prog = g_prog;
+     prog_uniforms(&g_dp);
+     g_xprog = gl_program("transfer", XVS_SRC, XFS_SRC);
+@@ -1972,9 +2856,11 @@ int gl_ge_init(void) {
      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)0);
      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)16);
      glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)24);
@@ -1440,7 +1936,7 @@ index 45e5afc..8c7e55e 100644
      glGenVertexArrays(1, &g_xvao);                        /* attribute-less draws */
      glBindVertexArray(0);
  
-@@ -1991,6 +2523,7 @@ int gl_ge_init(void) {
+@@ -1991,6 +2877,7 @@ int gl_ge_init(void) {
      g_ok = 1;
      psp_gpu_set_backend(&GL_BACKEND);
      psp_mem_set_vram_hook(gl_vram_hook);
@@ -1448,7 +1944,7 @@ index 45e5afc..8c7e55e 100644
      fprintf(stderr, "gl: rendering on the GPU (%s; %s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
      return 0;
  }
-@@ -2002,6 +2535,11 @@ void gl_ge_report(FILE *out) {
+@@ -2002,6 +2889,11 @@ void gl_ge_report(FILE *out) {
              (unsigned long long)n_draws, (unsigned long long)n_tris, (unsigned long long)n_uploads,
              (unsigned long long)n_readbacks, (unsigned long long)n_tex_decodes,
              (unsigned long long)n_rt_tex, (unsigned long long)n_approx);
@@ -1460,11 +1956,97 @@ index 45e5afc..8c7e55e 100644
      fprintf(out, "  gl vertex work      %llu draws transformed and lit on the GPU%s\n", (unsigned long long)n_tl_draws,
              g_tlp.prog ? "" : " (unavailable: on the CPU)");
      fprintf(out, "  gl merged draws     %llu merged into the draw before; %llu GL draws for them\n",
+@@ -2019,3 +2911,85 @@ void gl_ge_report(FILE *out) {
+     fprintf(out, "  gl present direct   %llu vblanks drawn straight from the render target\n",
+             (unsigned long long)n_present_direct);
+ }
++
++/* ---- debug capture (test builds): the bound target's colour and depth, now -------- */
++
++static uint8_t *g_cap_rgb, *g_cap_txt;
++static size_t g_cap_rgb_len, g_cap_txt_len;
++static int g_cap_ready;
++
++/* Called on the GE thread with the context current (psp_gpu_capture_hook).
++ * Keeps the results in memory; gl_ge_debug_take hands them over for the
++ * main thread to write (files are never written from the GE thread). */
++void gl_ge_debug_capture(const char *why) {
++    if (g_cap_ready) return;
++    tl_flush();
++    GLint fbo = 0;
++    glGetIntegerv(0x8CA6 /* GL_DRAW_FRAMEBUFFER_BINDING */, &fbo);
++    rt_entry *t = NULL;
++    for (int i = 0; i < MAX_RT; i++) if (g_rt[i].used && (GLint)g_rt[i].fbo == fbo) t = &g_rt[i];
++    if (!t) return;
++    const int W = (int)t->w * g_k, H = (int)t->h * g_k;
++    float *dep = (float *)malloc((size_t)W * H * sizeof(float));
++    uint8_t *col = (uint8_t *)malloc((size_t)W * H * 4);
++    if (!dep || !col) { free(dep); free(col); return; }
++    glPixelStorei(GL_PACK_ALIGNMENT, 1);
++    glReadPixels(0, 0, W, H, 0x1902 /* GL_DEPTH_COMPONENT */, GL_FLOAT, dep);
++    const GLenum derr = glGetError();
++    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, col);
++    /* Colour at 1x as a PPM (GL rows are bottom-up). */
++    const int w = (int)t->w, h = (int)t->h;
++    char hdr[64];
++    const int hl = snprintf(hdr, sizeof hdr, "P6\n%d %d\n255\n", w, h);
++    g_cap_rgb_len = (size_t)hl + (size_t)w * h * 3;
++    g_cap_rgb = (uint8_t *)malloc(g_cap_rgb_len);
++    if (g_cap_rgb) {
++        memcpy(g_cap_rgb, hdr, (size_t)hl);
++        uint8_t *o = g_cap_rgb + hl;
++        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
++            const uint8_t *p = col + ((size_t)(H - 1 - y * g_k) * W + (size_t)x * g_k) * 4;
++            *o++ = p[0]; *o++ = p[1]; *o++ = p[2];
++        }
++    }
++    /* Depth as text: the 16-bit value (depth x 65535) of every 4th pixel at
++     * 1x, row by row, plus the most common values. */
++    size_t cap = (size_t)(w / 4 + 2) * (h / 4 + 2) * 7 + 65536;
++    char *tx = (char *)malloc(cap);
++    size_t n = 0;
++    if (tx) {
++        n += (size_t)snprintf(tx + n, cap - n, "capture: %s\ntarget off 0x%06X stride %u fmt %d %ux%u (rows %u), scale %d, depth rb %u, depth read error 0x%X\n",
++                              why, t->off, t->stride, t->fmt, t->w, t->h, t->rows, g_k, (unsigned)t->depth_rb, (unsigned)derr);
++        static uint32_t hist[65536];
++        memset(hist, 0, sizeof hist);
++        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
++            const float d = dep[(size_t)(H - 1 - y * g_k) * W + (size_t)x * g_k];
++            hist[(uint32_t)(d * 65535.0f + 0.5f) & 0xFFFF]++;
++        }
++        n += (size_t)snprintf(tx + n, cap - n, "most common depth values (x65535):");
++        for (int k = 0; k < 16; k++) {
++            uint32_t best = 0, bv = 0;
++            for (uint32_t v = 0; v < 65536; v++) if (hist[v] > bv) { bv = hist[v]; best = v; }
++            if (!bv) break;
++            n += (size_t)snprintf(tx + n, cap - n, " %u:%u", best, bv);
++            hist[best] = 0;
++        }
++        n += (size_t)snprintf(tx + n, cap - n, "\nevery 4th pixel, rows top to bottom:\n");
++        for (int y = 0; y < h && n + (size_t)w * 2 < cap; y += 4) {
++            n += (size_t)snprintf(tx + n, cap - n, "y%3d:", y);
++            for (int x = 0; x < w; x += 4)
++                n += (size_t)snprintf(tx + n, cap - n, " %u", (unsigned)(dep[(size_t)(H - 1 - y * g_k) * W + (size_t)x * g_k] * 65535.0f + 0.5f));
++            n += (size_t)snprintf(tx + n, cap - n, "\n");
++        }
++    }
++    g_cap_txt = (uint8_t *)tx; g_cap_txt_len = n;
++    free(dep); free(col);
++    g_cap_ready = 1;
++}
++
++int gl_ge_debug_take(uint8_t **rgb, size_t *rgb_len, uint8_t **txt, size_t *txt_len) {
++    if (!g_cap_ready) return 0;
++    *rgb = g_cap_rgb; *rgb_len = g_cap_rgb_len; *txt = g_cap_txt; *txt_len = g_cap_txt_len;
++    g_cap_rgb = g_cap_txt = NULL;
++    g_cap_ready = 0;
++    return 1;
++}
 diff --git a/port/host/gl_ge.h b/port/host/gl_ge.h
-index 86078fe..d51d7ee 100644
+index 86078fe..43a531a 100644
 --- a/port/host/gl_ge.h
 +++ b/port/host/gl_ge.h
-@@ -36,4 +36,26 @@ void gl_platform_swap(void);
+@@ -36,4 +36,29 @@ void gl_platform_swap(void);
  void gl_platform_release(void);         /* the context leaves this thread */
  int  gl_platform_bind(void);             /* ... and is made current on this one */
  
@@ -1491,6 +2073,9 @@ index 86078fe..d51d7ee 100644
 +int  gl_ge_scale(void);
 +
  #endif
++
++void gl_ge_debug_capture(const char *why);
++int  gl_ge_debug_take(uint8_t **rgb, size_t *rgb_len, uint8_t **txt, size_t *txt_len);
 diff --git a/port/host/gl_load.c b/port/host/gl_load.c
 index e1fac95..96bafa8 100644
 --- a/port/host/gl_load.c
@@ -1504,7 +2089,7 @@ index e1fac95..96bafa8 100644
      glLinkProgram(p);
      glDeleteShader(v);
 diff --git a/port/host/gl_load.h b/port/host/gl_load.h
-index 6513d39..5492f2c 100644
+index 6513d39..fb1a340 100644
 --- a/port/host/gl_load.h
 +++ b/port/host/gl_load.h
 @@ -30,6 +30,7 @@ typedef struct __GLsync *GLsync;
@@ -1529,7 +2114,16 @@ index 6513d39..5492f2c 100644
  #define GL_LINEAR 0x2601
  #define GL_TEXTURE_MAG_FILTER 0x2800
  #define GL_TEXTURE_MIN_FILTER 0x2801
-@@ -158,6 +162,8 @@ typedef struct __GLsync *GLsync;
+@@ -97,6 +101,8 @@ typedef struct __GLsync *GLsync;
+ #define GL_STREAM_DRAW 0x88E0
+ #define GL_STREAM_READ 0x88E1
+ #define GL_MAP_READ_BIT 0x0001
++#define GL_MAP_PERSISTENT_BIT 0x0040
++#define GL_MAP_COHERENT_BIT 0x0080
+ #define GL_MAP_WRITE_BIT 0x0002
+ #define GL_MAP_INVALIDATE_RANGE_BIT 0x0004
+ #define GL_MAP_UNSYNCHRONIZED_BIT 0x0020
+@@ -158,6 +164,8 @@ typedef struct __GLsync *GLsync;
      X(void, glGenSamplers, (GLsizei, GLuint *)) \
      X(void, glBindSampler, (GLuint, GLuint)) \
      X(void, glSamplerParameteri, (GLuint, GLenum, GLint)) \
@@ -1538,7 +2132,16 @@ index 6513d39..5492f2c 100644
      X(void, glGenFramebuffers, (GLsizei, GLuint *)) \
      X(void, glDeleteFramebuffers, (GLsizei, const GLuint *)) \
      X(void, glBindFramebuffer, (GLenum, GLuint)) \
-@@ -256,6 +262,8 @@ GL_FUNCS_OPT(GL_DECLARE)
+@@ -219,7 +227,7 @@ typedef struct __GLsync *GLsync;
+ /* Entry points that may be missing: loaded when there, not required. The
+  * GE's vertex work on the GPU (gl_ge.c, gl_draw_tl) needs them; without
+  * them it stays on the CPU. */
+-#define GL_FUNCS_OPT(X)     X(void, glTexBuffer, (GLenum, GLenum, GLuint))     X(void, glUniform4fv, (GLint, GLsizei, const GLfloat *))     X(void, glUniform4iv, (GLint, GLsizei, const GLint *))     X(void, glDrawElements, (GLenum, GLsizei, GLenum, const void *))     X(void, glCullFace, (GLenum))     X(void, glFrontFace, (GLenum))
++#define GL_FUNCS_OPT(X)     X(void, glTextureBarrier, (void))     X(void, glBufferStorage, (GLenum, GLsizeiptr, const void *, GLbitfield))     X(void, glTexBuffer, (GLenum, GLenum, GLuint))     X(void, glUniform4fv, (GLint, GLsizei, const GLfloat *))     X(void, glUniform4iv, (GLint, GLsizei, const GLint *))     X(void, glDrawElements, (GLenum, GLsizei, GLenum, const void *))     X(void, glCullFace, (GLenum))     X(void, glFrontFace, (GLenum))
+ 
+ #define GL_DECLARE(ret, name, args) typedef ret (GLAPIENTRY *PFN_##name) args; extern PFN_##name p_##name;
+ GL_FUNCS(GL_DECLARE)
+@@ -256,6 +264,8 @@ GL_FUNCS_OPT(GL_DECLARE)
  #define glGenSamplers p_glGenSamplers
  #define glBindSampler p_glBindSampler
  #define glSamplerParameteri p_glSamplerParameteri
@@ -1547,6 +2150,14 @@ index 6513d39..5492f2c 100644
  #define glGenFramebuffers p_glGenFramebuffers
  #define glDeleteFramebuffers p_glDeleteFramebuffers
  #define glBindFramebuffer p_glBindFramebuffer
+@@ -274,6 +284,7 @@ GL_FUNCS_OPT(GL_DECLARE)
+ #define glBufferSubData p_glBufferSubData
+ #define glMapBufferRange p_glMapBufferRange
+ #define glUnmapBuffer p_glUnmapBuffer
++#define glBufferStorage p_glBufferStorage
+ #define glGenVertexArrays p_glGenVertexArrays
+ #define glBindVertexArray p_glBindVertexArray
+ #define glVertexAttribPointer p_glVertexAttribPointer
 diff --git a/port/host/h264_static.c b/port/host/h264_static.c
 new file mode 100644
 index 0000000..4f1759c
@@ -2329,7 +2940,7 @@ index 0000000..92ca25e
 +icon_local.jpg
 diff --git a/port/switch2/Makefile b/port/switch2/Makefile
 new file mode 100644
-index 0000000..68d1881
+index 0000000..b3646c5
 --- /dev/null
 +++ b/port/switch2/Makefile
 @@ -0,0 +1,118 @@
@@ -2348,7 +2959,7 @@ index 0000000..68d1881
 +AT3       ?= ../atrac_dll/at3_standalone
 +GEN_OBJ   ?=
 +BUILD_NUM ?= 0
-+VERSION   ?= 0.9.2
++VERSION   ?= 0.9.4
 +
 +TARGET    := psp2i
 +APP_TITLE := Phantasy Star Portable 2 Infinity (Switch 2 Port)
@@ -2365,7 +2976,7 @@ index 0000000..68d1881
 +SWITCH2_CPU := $(shell sed -n 's/^SWITCH2_CPU[[:space:]]*:=[[:space:]]*//p' $(LIBNX)/switch2_cpu.mk)
 +
 +ARCH    := $(SWITCH2_CPU) -mtp=soft -fPIE
-+DEFS    := -D__SWITCH__ -D__SWITCH2__ -DPSP2I_SWITCH_BUILD=$(BUILD_NUM) -DPSP2I_SWITCH_VERSION=\"$(VERSION)\"
++DEFS    := -D__SWITCH__ -D__SWITCH2__ -DPSP2I_SWITCH_BUILD=$(BUILD_NUM) -DPSP2I_SWITCH_VERSION=\"$(VERSION)\" $(EXTRA_DEFS)
 +INC     := $(EXTRA_INC) -I$(PSPRECOMP)/include -I../host -I$(AT3) -I../atrac_dll/shim -I$(PORTLIBS2)/include -I$(PORTLIBS)/include -isystem $(LIBNX)/include
 +CFLAGS  = $(ARCH) -O2 -g0 -ffunction-sections -fdata-sections -std=gnu11 $(DEFS) $(INC)
 +CXXFLAGS= $(ARCH) -O2 -g0 -ffunction-sections -fdata-sections -w $(DEFS) $(INC)
@@ -2516,10 +3127,10 @@ index 0000000..3b1b67a
 +Switch 2 port by Prlxd, with Claude.
 diff --git a/port/switch2/build_gen.sh b/port/switch2/build_gen.sh
 new file mode 100755
-index 0000000..f510326
+index 0000000..9b76bba
 --- /dev/null
 +++ b/port/switch2/build_gen.sh
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,48 @@
 +#!/bin/bash
 +# The game's code for the Switch 2 NRO: generated from your own EBOOT.BIN,
 +# split, hooked to the port's native code and compiled into GEN_OBJ, which
@@ -2542,12 +3153,20 @@ index 0000000..f510326
 +
 +mkdir -p "$OUT/gen" "$OUT/split" "$OUT/obj"
 +
-+# 1. the game's code as C (hooks, fixes and the run-time switches of port/)
-+"$RECOMP" emit "$EBOOT" "$OUT/gen" recomp --hooks "$PORT/hooks.txt" --fixes "$PORT/fixes.txt" --switches "$PORT/switches.txt"
++# 1. the game's code as C (hooks, fixes and the run-time switches of port/;
++#    extra_seeds.txt: functions only reached through computed pointers)
++PSPRECOMP_EXTRA_SEEDS="$PORT/extra_seeds.txt" "$RECOMP" emit "$EBOOT" "$OUT/gen" recomp --hooks "$PORT/hooks.txt" --fixes "$PORT/fixes.txt" --switches "$PORT/switches.txt"
 +
 +# 2. split into parts that compile alone, then the port's native entries
 +python3 "$PORT/android/split_gen.py" "$OUT/gen/recomp_funcs.c" "$OUT/split" 64
 +python3 "$HERE/gen_wrappers.py" "$OUT/split"
++cp "$OUT/gen/recomp_funcs.h" "$OUT/split/"
++
++# 2b. one check per lv.q/sv.q, then guest registers kept in C locals inside
++#     each function (tools/xform.py; tools/difftest.sh checks a part against
++#     the untransformed code on the host)
++python3 "$HERE/tools/lvq.py" "$OUT/split"
++for f in "$OUT"/split/recomp_part_*.c; do python3 "$HERE/tools/xform.py" "$f" "$f.x" 2>/dev/null && mv "$f.x" "$f"; done
 +
 +# 3. compiled for the Switch 2
 +export PATH=$DEVKITPRO/devkitA64/bin:$PATH
@@ -2562,10 +3181,10 @@ index 0000000..f510326
 +echo "done: make GEN_OBJ=$OUT/obj ..."
 diff --git a/port/switch2/fastmem.h b/port/switch2/fastmem.h
 new file mode 100644
-index 0000000..128f44a
+index 0000000..f80ebd3
 --- /dev/null
 +++ b/port/switch2/fastmem.h
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,333 @@
 +/* Switch 2: faster generated code (port/gen), forced in with -include.
 + *
 + * 1. The runtime's globals (psp_cpu, psp_mem, ...) are declared hidden: the
@@ -2590,6 +3209,16 @@ index 0000000..128f44a
 +#pragma GCC visibility pop
 +
 +#include <string.h>
++
++/* Loop back-edges in code that keeps GPRs in locals (port tools xform.py):
++ * the preemption check, with the registers stored back only when it fires. */
++#if defined(PSPRECOMP_PREEMPT) && !defined(PSPRECOMP_TRACE)
++#  define PSP_LOOP_DUE()  __builtin_expect(--psp_preempt_ctr < 0, 0)
++#  define PSP_LOOP_DO(a)  psp_preempt_point()
++#else
++#  define PSP_LOOP_DUE()  1
++#  define PSP_LOOP_DO(a)  PSP_LOOP(a)
++#endif
 +
 +#define FASTMEM_OFF(a) (((a) & PSP_ADDR_MASK) - PSP_RAM_BASE)
 +
@@ -2631,7 +3260,43 @@ index 0000000..128f44a
 +#define psp_write32(a, v)   psp_fast_write32((a), (v))
 +#define psp_write_f32(a, v) psp_fast_write_f32((a), (v))
 +
++/* lv.q / sv.q: one check for the whole 16-byte block (the address is 16-aligned
++ * and the RAM size a multiple of 16, so the first lane in RAM means all are). */
++#define PSP_LVQ(AD, A, B, C, D) do {                                                \
++        const uint32_t _qa = (AD); uint8_t *_qr = psp_fast_rd;                      \
++        const uint32_t _qo = FASTMEM_OFF(_qa);                                      \
++        if (__builtin_expect(_qr != NULL && _qo <= PSP_RAM_SIZE - 16, 1)) {         \
++            float _qt[4]; memcpy(_qt, _qr + _qo, 16);                               \
++            psp_cpu.v[A] = _qt[0]; psp_cpu.v[B] = _qt[1];                           \
++            psp_cpu.v[C] = _qt[2]; psp_cpu.v[D] = _qt[3];                           \
++        } else {                                                                    \
++            psp_cpu.v[A] = (psp_read_f32)(_qa);      psp_cpu.v[B] = (psp_read_f32)(_qa + 4u); \
++            psp_cpu.v[C] = (psp_read_f32)(_qa + 8u); psp_cpu.v[D] = (psp_read_f32)(_qa + 12u); \
++        } } while (0)
++#define PSP_SVQ(AD, A, B, C, D) do {                                                \
++        const uint32_t _qa = (AD); uint8_t *_qr = psp_fast_wr;                      \
++        const uint32_t _qo = FASTMEM_OFF(_qa);                                      \
++        if (__builtin_expect(_qr != NULL && _qo <= PSP_RAM_SIZE - 16, 1)) {         \
++            const float _qt[4] = { psp_cpu.v[A], psp_cpu.v[B], psp_cpu.v[C], psp_cpu.v[D] }; \
++            memcpy(_qr + _qo, _qt, 16);                                             \
++        } else {                                                                    \
++            (psp_write_f32)(_qa, psp_cpu.v[A]);      (psp_write_f32)(_qa + 4u, psp_cpu.v[B]); \
++            (psp_write_f32)(_qa + 8u, psp_cpu.v[C]); (psp_write_f32)(_qa + 12u, psp_cpu.v[D]); \
++        } } while (0)
++
 +#ifndef PSP2I_FASTMEM_NO_VFPU
++
++/* Indirect calls (jalr, jr through a jump table): the runtime's flat table,
++ * one load, when it is built; anything else goes to psp_dispatch. */
++static inline __attribute__((always_inline)) void psp_fast_dispatch(uint32_t a) {
++    const uint32_t o = (a - psp_dtab_lo) >> 2;
++    if (__builtin_expect(o < psp_dtab_n && !(a & 3u), 1)) {
++        const psp_fn_t f = psp_dtab[o];
++        if (__builtin_expect(f != NULL, 1)) { f(); return; }
++    }
++    (psp_dispatch)(a);
++}
++#define psp_dispatch(a)             psp_fast_dispatch(a)
 +
 +/* 3. VFPU operations the recompiler leaves as runtime calls, inline when no
 + *    prefix is pending (psp_vfpu_pfx_any == 0, so the runtime's prefix state
@@ -2773,6 +3438,76 @@ index 0000000..128f44a
 +    (psp_mtv)(reg, value);
 +}
 +
++/* Matrix ops (vfpu.c matrix_read/matrix_write order: [column][row]). They
++ * take no prefixes; a pending one is dropped as the runtime does. */
++static inline __attribute__((always_inline)) int psp_fmx(uint32_t m, int n, int c, int r) {
++    return psp_fvr((((m >> 2) & 7u) << 2) | (uint32_t)c | (((m >> 5) & 1u) << 5), n, r);
++}
++#define PSP_FMX_READ(M, N, A) \
++    for (int c_ = 0; c_ < (N); c_++) for (int r_ = 0; r_ < (N); r_++) (A)[c_][r_] = psp_cpu.v[psp_fmx((M), (N), c_, r_)]
++#define PSP_FMX_WRITE(M, N, A) \
++    for (int c_ = 0; c_ < (N); c_++) for (int r_ = 0; r_ < (N); r_++) psp_cpu.v[psp_fmx((M), (N), c_, r_)] = (A)[c_][r_]
++
++static inline __attribute__((always_inline)) void psp_fast_vmmul(uint32_t vd, uint32_t vs, uint32_t vt, int size) {
++    if (size < 2 || size > 4) { (psp_vmmul)(vd, vs, vt, size); return; }
++    float a[4][4], b[4][4], o[4][4];
++    PSP_FMX_READ(vs, size, a);
++    PSP_FMX_READ(vt, size, b);
++    for (int c = 0; c < size; c++)
++        for (int r = 0; r < size; r++) {
++            float sum = 0.0f;
++            for (int k = 0; k < size; k++) sum += a[r][k] * b[c][k];
++            o[c][r] = sum;
++        }
++    PSP_FMX_WRITE(vd, size, o);
++    if (psp_vfpu_pfx_any) psp_vfpu_consume();
++}
++static inline __attribute__((always_inline)) void psp_fast_vmmov(uint32_t vd, uint32_t vs, int size) {
++    if (size < 2 || size > 4) { (psp_vmmov)(vd, vs, size); return; }
++    float a[4][4];
++    PSP_FMX_READ(vs, size, a);
++    PSP_FMX_WRITE(vd, size, a);
++    if (psp_vfpu_pfx_any) psp_vfpu_consume();
++}
++static inline __attribute__((always_inline)) void psp_fast_vmscl(uint32_t vd, uint32_t vs, uint32_t vt, int size) {
++    if (size < 2 || size > 4) { (psp_vmscl)(vd, vs, vt, size); return; }
++    float a[4][4];
++    PSP_FMX_READ(vs, size, a);
++    const float k = psp_cpu.v[psp_fvr(vt, 1, 0)];
++    for (int c = 0; c < size; c++) for (int r = 0; r < size; r++) a[c][r] *= k;
++    PSP_FMX_WRITE(vd, size, a);
++    if (psp_vfpu_pfx_any) psp_vfpu_consume();
++}
++static inline __attribute__((always_inline)) void psp_fast_vtfm_(uint32_t vd, uint32_t vs, uint32_t vt, int order, int homog) {
++    float m[4][4], in[4], out[4];
++    PSP_FMX_READ(vs, order, m);
++    const int vn = homog ? order - 1 : order;
++    for (int i = 0; i < vn; i++) in[i] = psp_cpu.v[psp_fvr(vt, vn, i)];
++    if (homog) in[order - 1] = 1.0f;
++    for (int i = 0; i < order; i++) {
++        float sum = 0.0f;
++        for (int k = 0; k < order; k++) sum += m[i][k] * in[k];
++        out[i] = sum;
++    }
++    for (int i = 0; i < order; i++) psp_cpu.v[psp_fvr(vd, order, i)] = out[i];
++    if (psp_vfpu_pfx_any) psp_vfpu_consume();
++}
++static inline __attribute__((always_inline)) void psp_fast_vtfm(uint32_t vd, uint32_t vs, uint32_t vt, int size) {
++    if (size < 2 || size > 4) { (psp_vtfm)(vd, vs, vt, size); return; }
++    psp_fast_vtfm_(vd, vs, vt, size, 0);
++}
++static inline __attribute__((always_inline)) void psp_fast_vhtfm(uint32_t vd, uint32_t vs, uint32_t vt, int size) {
++    if (size < 2 || size > 4) { (psp_vhtfm)(vd, vs, vt, size); return; }
++    psp_fast_vtfm_(vd, vs, vt, size, 1);
++}
++
++#ifndef PSP2I_NO_FASTMAT
++#define psp_vmmul(d, s, t, n)       psp_fast_vmmul((d), (s), (t), (n))
++#define psp_vmmov(d, s, n)          psp_fast_vmmov((d), (s), (n))
++#define psp_vmscl(d, s, t, n)       psp_fast_vmscl((d), (s), (t), (n))
++#define psp_vtfm(d, s, t, n)        psp_fast_vtfm((d), (s), (t), (n))
++#define psp_vhtfm(d, s, t, n)       psp_fast_vhtfm((d), (s), (t), (n))
++#endif
 +#define psp_vcmp(c, s, t, n)        psp_fast_vcmp((c), (s), (t), (n))
 +#define psp_vcmov(d, s, n, tf, i)   psp_fast_vcmov((d), (s), (n), (tf), (i))
 +#define psp_vunary(op, d, s, n)     psp_fast_vunary((op), (d), (s), (n))
@@ -2785,10 +3520,10 @@ index 0000000..128f44a
 +#endif
 diff --git a/port/switch2/gen_wrappers.py b/port/switch2/gen_wrappers.py
 new file mode 100755
-index 0000000..532a054
+index 0000000..62ca9de
 --- /dev/null
 +++ b/port/switch2/gen_wrappers.py
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,98 @@
 +#!/usr/bin/env python3
 +"""Hook the Switch 2 port's native code into the generated game code.
 +
@@ -2824,6 +3559,42 @@ index 0000000..532a054
 +    return f"int {fn}(void); void psp_func_{addr}(void) {{ if ({fn}()) return; psp_body_{addr}(0x{addr}u); }}"
 +
 +
++# The recompiler drops a branch's delay-slot instruction when that address is
++# also the first instruction of another function (it is emitted only there).
++# Real hardware runs it on the branch; these put it back. Found Nov 2026: the
++# first one breaks the game's software 64-bit add/subtract (3 + 1 = NaN),
++# which corrupted boss AI maths (Dyla Bravas untargetable, stuck in the air).
++DELAY_FIXES = [
++    # (anchor text in the generated code, text to insert right after it, marker)
++    ("/* 08DE8618  j          0x08DE83B0 */\n",
++     "    r_a2 = r_t2 + r_zero;   /* delay slot 08DE861C (gen_wrappers) */\n", "delay slot 08DE861C"),
++    ("/* 08CEE01C  jal        0x08B05244 */\n    r_ra = 0x08CEE024u;\n",
++     "    r_a0 = r_v0 + r_zero;   /* delay slot 08CEE020 (gen_wrappers) */\n", "delay slot 08CEE020"),
++    ("/* 08DEDDD8  beq        $s0, $zero, 0x08DEDE70 */\n    { int _c = (r_s0 == r_zero);\n",
++     "      r_a0 = r_s2 + r_zero;   /* delay slot 08DEDDDC (gen_wrappers) */\n", "delay slot 08DEDDDC"),
++    ("/* 08DF0170  bnel       $v0, $zero, 0x08DF015C */\n    if (r_v0 != r_zero) {\n",
++     "        r_t0 = psp_read32(r_t0 + 8);   /* delay slot 08DF0174 (gen_wrappers) */\n", "delay slot 08DF0174"),
++]
++
++
++def fix_delay_slots(parts):
++    left = {m: (a, t) for a, t, m in DELAY_FIXES}
++    for p in parts:
++        s = open(p, encoding="utf-8").read()
++        changed = False
++        for m, (a, t) in list(left.items()):
++            if m in s:
++                del left[m]
++            elif a in s:
++                s = s.replace(a, a + t, 1)
++                changed = True
++                del left[m]
++        if changed:
++            open(p, "w", encoding="utf-8").write(s)
++    if left:
++        sys.exit("delay-slot fix anchors not found (a different EBOOT or recompiler?): " + ", ".join(left))
++
++
 +def main(d):
 +    parts = sorted(glob.glob(f"{d}/recomp_part_*.c"))
 +    if not parts:
@@ -2845,7 +3616,8 @@ index 0000000..532a054
 +            open(p, "w", encoding="utf-8").write(s)
 +    if todo:
 +        sys.exit("not found (a different EBOOT?): " + ", ".join(todo))
-+    print(f"{len(ENTRIES)} entries in place")
++    fix_delay_slots(parts)
++    print(f"{len(ENTRIES)} entries and {len(DELAY_FIXES)} delay-slot fixes in place")
 +
 +
 +if __name__ == "__main__":
@@ -3292,10 +4064,10 @@ index 0000000..3b4cdb8
 +    main(sys.argv[1], sys.argv[2])
 diff --git a/port/switch2/switch_main.c b/port/switch2/switch_main.c
 new file mode 100644
-index 0000000..acc3a1d
+index 0000000..e459ffd
 --- /dev/null
 +++ b/port/switch2/switch_main.c
-@@ -0,0 +1,1640 @@
+@@ -0,0 +1,1704 @@
 +/* PSP2i on Switch 2 under kaiHEN: the libnx host (an NRO).
 + *
 + * Modelled on the SDL3 host (host/sdl_main.c), with SDL replaced by libnx and
@@ -3367,7 +4139,7 @@ index 0000000..acc3a1d
 +#define PSP2I_SWITCH_BUILD 0
 +#endif
 +#ifndef PSP2I_SWITCH_VERSION
-+#define PSP2I_SWITCH_VERSION "0.9.2"
++#define PSP2I_SWITCH_VERSION "0.9.4"
 +#endif
 +
 +#define BASE "sdmc:/switch/psp2i"     /* the NRO, the ISO, GameData, textures, logs: all in one folder */
@@ -3662,6 +4434,7 @@ index 0000000..acc3a1d
 +static int g_swap_oc;                    /* psp2i.ini swap_circle_cross=on */
 +static int g_menu_toggle;                /* R3 held */
 +static int g_quit_noted;
++static volatile int g_quit_summary;      /* + and -: write the performance summary at the next vblank, then quit */
 +
 +/* -32767..32767 (up positive) to the PSP's 0..255 (up 0). */
 +static uint8_t axis_byte(int v, int flip) {
@@ -3709,11 +4482,13 @@ index 0000000..acc3a1d
 +    g_menu_toggle = (held & HidNpadButton_StickR) != 0;
 +#ifdef PSP2I_PROFILE
 +    if (padGetButtonsDown(&g_pad) & HidNpadButton_StickL) { g_prof_reset = 1; fprintf(stderr, "profile: cleared (L3)\n"); }
++#elif defined(PSP2I_GE_DUMP_KEY)
++    if (padGetButtonsDown(&g_pad) & HidNpadButton_StickL) { psp_gpu_capture_hook = gl_ge_debug_capture; psp_gpu_dump_next_frame(NULL); }   /* test builds: L3 dumps a frame */
 +#endif
 +    if ((held & HidNpadButton_Plus) && (held & HidNpadButton_Minus) && !g_quit_noted) {
 +        g_quit_noted = 1;
 +        fprintf(stderr, "psp2i: + and - pressed: quitting\n");
-+        psp_request_exit();
++        g_quit_summary = 1;                    /* on_vblank writes the summary for the last stretch, then quits */
 +    }
 +    if (g_swap_oc && ((bits & P_CIRCLE) != 0) != ((bits & P_CROSS) != 0)) bits ^= P_CIRCLE | P_CROSS;
 +    return bits;
@@ -4001,7 +4776,7 @@ index 0000000..acc3a1d
 +static int  g_vblank60 = 1;              /* psp2i.ini vblank60=0: the PSP's 59.94 Hz refresh */
 +static int  g_fastpaths = 1;             /* psp2i.ini fastpaths=0: the game's own decompressor, recompiled */
 +static int  g_fast_load = 0;             /* psp2i.ini fast_load=1: framerate.c's loading speed-ups (hung DLC saves) */
-+static int  g_scale = 4;                 /* psp2i.ini scale=1..4: internal resolution (5x+ dips in effects) */
++static int  g_scale = 4;                 /* psp2i.ini scale=1..4: internal resolution */
 +static float g_rs_speed = 1.0f;
 +static int  g_rs_on = 1;
 +static int  g_vol[VOL_N] = { VOL_STEPS, VOL_STEPS, VOL_STEPS };
@@ -4055,7 +4830,7 @@ index 0000000..acc3a1d
 +    if (!f) return;
 +    while (fgets(line, sizeof line, f)) {
 +        line[strcspn(line, "\r\n")] = '\0';
-+        if (!strncmp(line, "fps=", 4)) *fps = atoi(line + 4) >= 60 ? 60 : 30;
++        if (!strncmp(line, "fps=", 4)) { const int v = atoi(line + 4); *fps = v >= 120 ? 120 : v >= 60 ? 60 : 30; }
 +        else if (!strncmp(line, "fps_counter=", 12)) g_fps_on = !strncmp(line + 12, "on", 2);
 +        else if (!strncmp(line, "swap_circle_cross=", 18)) g_swap_oc = !strncmp(line + 18, "on", 2);
 +        else if (!strncmp(line, "iso=", 4)) snprintf(g_iso_path, sizeof g_iso_path, "%s", line + 4);
@@ -4084,6 +4859,11 @@ index 0000000..acc3a1d
 +        else if (!strncmp(line, "preload=", 8)) g_preload = atoi(line + 8) != 0;
 +        else if (!strncmp(line, "vblank60=", 9)) g_vblank60 = atoi(line + 9) != 0;
 +        else if (!strncmp(line, "fastpaths=", 10)) g_fastpaths = atoi(line + 10) != 0;
++        else if (!strncmp(line, "fps_hooks=", 10)) framerate_set_hooks(atoi(line + 10) != 0);
++        else if (!strncmp(line, "async_readback=", 15)) { extern int g_async_readback; g_async_readback = atoi(line + 15) != 0; if (!g_async_readback) fprintf(stderr, "late readbacks: off (async_readback=0)\n"); }
++        else if (!strncmp(line, "screen_warp=", 12)) { extern int g_screen_warp; g_screen_warp = atoi(line + 12); if (g_screen_warp < 0 || g_screen_warp > 2) g_screen_warp = 2;
++                                                     fprintf(stderr, "screen warp: %s (screen_warp=%d)\n", g_screen_warp == 2 ? "read in place" : g_screen_warp ? "drawn with copies" : "left out", g_screen_warp); }
++        else if (!strncmp(line, "roll_fix=", 9)) { extern int g_roll_fix; g_roll_fix = atoi(line + 9) != 0; if (!g_roll_fix) fprintf(stderr, "roll fix: off (roll_fix=0)\n"); }
 +        else if (!strncmp(line, "output=", 7)) g_output_h = atoi(line + 7) == 720 ? 720 : 1080;
 +        else if (!strncmp(line, "scale=", 6)) { g_scale = atoi(line + 6); if (g_scale < 1) g_scale = 1; if (g_scale > 4) g_scale = 4; }
 +        else if (!strncmp(line, "fogtest=", 8)) gl_ge_set_fog_test(atoi(line + 8));
@@ -4097,38 +4877,79 @@ index 0000000..acc3a1d
 +    psp_sas_set_gain((float)g_menu.vol[VOL_SFX] / VOL_STEPS);
 +}
 +
-+/* psp2i.ini with the menu's keys rewritten; other lines (iso=, logging=, comments) kept. */
++/* psp2i.ini, rewritten whole and tidy: the menu's settings in groups with a
++ * note beside each, then any other key=value lines the file had (iso=,
++ * logging= and the like), as they were. Old comments and blank lines go. */
++#define INI_HEAD "; PSP2i Switch 2 port settings"
++static void ini_kv(FILE *out, const char *kv, const char *note) {
++    fprintf(out, "%-26s; %s\n", kv, note);
++}
 +static void write_ini(void) {
 +    static const char *const OURS[] = { "fps=", "fps_counter=", "right_stick=", "rs_speed=", "volume_master=",
 +                                        "volume_music=", "volume_sfx=", "swap_circle_cross=", "screen_filter=", "fxaa=", "scale=",
 +                                        "fog=", "aniso=", "draw_distance=", "mipmaps=", "custom_textures=" };
-+    char line[600];
-+    FILE *out = fopen(BASE "/psp2i.ini.new", "w");
-+    if (!out) { fprintf(stderr, "menu: cannot write psp2i.ini\n"); return; }
++    char line[600], kv[640];
++    char *kept = NULL; size_t kept_len = 0;
 +    FILE *in = fopen(BASE "/psp2i.ini", "r");
 +    if (in) {
 +        while (fgets(line, sizeof line, in)) {
++            line[strcspn(line, "\r\n")] = '\0';
++            char *l = line;
++            while (*l == ' ' || *l == '\t') l++;
++            if (!*l || *l == ';' || *l == '#' || *l == '[' || !strchr(l, '=')) continue;   /* comments, blanks, headers */
 +            int ours = 0;
-+            for (size_t k = 0; k < sizeof OURS / sizeof OURS[0] && !ours; k++) ours = !strncmp(line, OURS[k], strlen(OURS[k]));
-+            if (ours || !line[0]) continue;
-+            fputs(line, out);
-+            if (line[strlen(line) - 1] != '\n') fputc('\n', out);
++            for (size_t k = 0; k < sizeof OURS / sizeof OURS[0] && !ours; k++) ours = !strncmp(l, OURS[k], strlen(OURS[k]));
++            if (ours) continue;
++            const size_t n = strlen(l);
++            char *p = (char *)realloc(kept, kept_len + n + 2);
++            if (!p) break;
++            kept = p; memcpy(kept + kept_len, l, n); kept_len += n; kept[kept_len++] = '\n'; kept[kept_len] = '\0';
 +        }
 +        fclose(in);
 +    }
-+    fprintf(out, "fps=%d\nfps_counter=%s\nright_stick=%s\nrs_speed=%.2f\n", g_menu.fps, g_menu.show_fps ? "on" : "off",
-+            g_menu.rs_on ? "on" : "off", (double)menu_rs_speed(&g_menu));
-+    fprintf(out, "volume_master=%d\nvolume_music=%d\nvolume_sfx=%d\n", g_menu.vol[VOL_MASTER] * 10, g_menu.vol[VOL_MUSIC] * 10,
-+            g_menu.vol[VOL_SFX] * 10);
-+    fprintf(out, "swap_circle_cross=%s\n", g_menu.swap_oc ? "on" : "off");
-+    fprintf(out, "screen_filter=%s\nfxaa=%s\n", g_menu.post.scaling == PF_NEAREST ? "nearest" : g_menu.post.scaling == PF_SHARP_BILINEAR ? "sharp" : "bilinear",
-+            g_menu.post.fxaa ? "on" : "off");
-+    fprintf(out, "scale=%d\n", g_menu.iscale);
-+    fprintf(out, "fog=%s\naniso=%d\ndraw_distance=%s\n", g_menu.fog ? "on" : "off", g_menu.aniso, g_menu.draw_dist == 2 ? "max" : g_menu.draw_dist ? "far" : "normal");
-+    fprintf(out, "mipmaps=%s\ncustom_textures=%s\n", g_menu.mipmaps ? "on" : "off", g_menu.custom_tex ? "on" : "off");
++    FILE *out = fopen(BASE "/psp2i.ini.new", "w");
++    if (!out) { fprintf(stderr, "menu: cannot write psp2i.ini\n"); free(kept); return; }
++    fprintf(out, INI_HEAD " (v" PSP2I_SWITCH_VERSION ")\n"
++                 "; Set from the in-game menu and saved here; you can also edit this file.\n"
++                 "; Lines are key=value; anything after ';' is a note.\n\n");
++    fprintf(out, "; ---- Display ----\n");
++    snprintf(kv, sizeof kv, "fps=%d", g_menu.fps);                           ini_kv(out, kv, "frame rate: 30, 60 or 120 (120 is experimental)");
++    snprintf(kv, sizeof kv, "fps_counter=%s", g_menu.show_fps ? "on" : "off"); ini_kv(out, kv, "frame rate counter on screen: on / off");
++    snprintf(kv, sizeof kv, "scale=%d", g_menu.iscale);                       ini_kv(out, kv, "internal resolution: 1 to 4 (4 = 1920x1088)");
++    snprintf(kv, sizeof kv, "screen_filter=%s", g_menu.post.scaling == PF_NEAREST ? "nearest" : g_menu.post.scaling == PF_SHARP_BILINEAR ? "sharp" : "bilinear");
++                                                                              ini_kv(out, kv, "scaling to the screen: nearest / sharp / bilinear");
++    fprintf(out, "\n; ---- Graphics ----\n");
++    snprintf(kv, sizeof kv, "draw_distance=%s", g_menu.draw_dist == 2 ? "max" : g_menu.draw_dist ? "far" : "normal");
++                                                                              ini_kv(out, kv, "normal / far");
++    snprintf(kv, sizeof kv, "fog=%s", g_menu.fog ? "on" : "off");             ini_kv(out, kv, "distance fog: on / off");
++    snprintf(kv, sizeof kv, "aniso=%d", g_menu.aniso);                        ini_kv(out, kv, "anisotropic filtering: 0 off, 1 2x, 2 4x, 3 8x, 4 16x");
++    snprintf(kv, sizeof kv, "mipmaps=%s", g_menu.mipmaps ? "on" : "off");     ini_kv(out, kv, "less shimmer on distant textures: on / off");
++    snprintf(kv, sizeof kv, "custom_textures=%s", g_menu.custom_tex ? "on" : "off");
++                                                                              ini_kv(out, kv, "texture packs in switch/psp2i/textures: on / off");
++    fprintf(out, "\n; ---- Controls ----\n");
++    snprintf(kv, sizeof kv, "right_stick=%s", g_menu.rs_on ? "on" : "off");   ini_kv(out, kv, "camera on the right stick: on / off");
++    snprintf(kv, sizeof kv, "rs_speed=%.2f", (double)menu_rs_speed(&g_menu)); ini_kv(out, kv, "right stick camera speed");
++    snprintf(kv, sizeof kv, "swap_circle_cross=%s", g_menu.swap_oc ? "on" : "off");
++                                                                              ini_kv(out, kv, "swap confirm and cancel: on / off");
++    fprintf(out, "\n; ---- Audio ----\n");
++    snprintf(kv, sizeof kv, "volume_master=%d", g_menu.vol[VOL_MASTER] * 10); ini_kv(out, kv, "0 to 100");
++    snprintf(kv, sizeof kv, "volume_music=%d", g_menu.vol[VOL_MUSIC] * 10);   ini_kv(out, kv, "0 to 100");
++    snprintf(kv, sizeof kv, "volume_sfx=%d", g_menu.vol[VOL_SFX] * 10);       ini_kv(out, kv, "0 to 100");
++    if (kept_len) fprintf(out, "\n; ---- Other ----\n%s", kept);
 +    fclose(out);
++    free(kept);
 +    remove(BASE "/psp2i.ini");
 +    if (rename(BASE "/psp2i.ini.new", BASE "/psp2i.ini") != 0) fprintf(stderr, "menu: cannot replace psp2i.ini\n");
++}
++
++/* At start-up: tidy a psp2i.ini that an older build (or a hand edit) left in another layout, or write one if there is none. */
++static void ini_tidy(void) {
++    char first[128] = "";
++    FILE *f = fopen(BASE "/psp2i.ini", "r");
++    if (f) { if (!fgets(first, sizeof first, f)) first[0] = 0; fclose(f); }
++    char want[128];
++    snprintf(want, sizeof want, INI_HEAD " (v" PSP2I_SWITCH_VERSION ")");
++    if (strncmp(first, want, strlen(want)) != 0) { write_ini(); fprintf(stderr, "psp2i.ini: rewritten in the tidy layout\n"); }
 +}
 +
 +static void menu_apply(int fx) {
@@ -4346,6 +5167,18 @@ index 0000000..acc3a1d
 +static void on_vblank_body(void) {
 +    g_vb_tick++;
 +    draw_dist_apply();
++#ifdef PSP2I_GE_DUMP_KEY
++    {   size_t n = 0; char *m = psp_gpu_dump_take(&n);
++        if (m) { FILE *f = fopen(BASE "/logs/ge_dump.txt", "w"); if (f) { fwrite(m, 1, n, f); fclose(f); } free(m);
++                 fprintf(stderr, "ge-dump: written to logs/ge_dump.txt (%zu KB)\n", n >> 10); fflush(stderr); }
++        uint8_t *rgb, *txt; size_t rl, tlen;
++        if (gl_ge_debug_take(&rgb, &rl, &txt, &tlen)) {
++            FILE *f = fopen(BASE "/logs/ge_capture.ppm", "wb"); if (f && rgb) fwrite(rgb, 1, rl, f); if (f) fclose(f);
++            f = fopen(BASE "/logs/ge_depth.txt", "w"); if (f && txt) fwrite(txt, 1, tlen, f); if (f) fclose(f);
++            free(rgb); free(txt);
++            fprintf(stderr, "ge-dump: colour and depth written to logs/ge_capture.ppm and logs/ge_depth.txt\n"); fflush(stderr);
++        } }
++#endif
 +    if (g_custom_tex) texpack_pump(3.0);      /* custom-texture PNGs: on this thread (see texpack.c) */
 +    if (g_vblanks < g_log_flush_until) fflush(stderr);
 +    {
@@ -4478,7 +5311,8 @@ index 0000000..acc3a1d
 +        }
 +        sp_t = t0; sp_idle = idle; sp_flips = fl; sp_gl = gl;
 +    }
-+    if (++g_vblanks % (60 * 30) == 0) {
++    const int quit_now = g_quit_summary == 1;
++    if (++g_vblanks % (60 * 30) == 0 || quit_now) {
 +        {
 +            uint64_t rn = 0, rns = 0, rmax = 0;
 +#ifndef PSP2I_SOFTWARE_VIDEO
@@ -4566,6 +5400,7 @@ index 0000000..acc3a1d
 +        g_t_present = g_t_swap = 0;
 +        g_t_last = t0;
 +    }
++    if (quit_now) { g_quit_summary = 2; fflush(stderr); psp_request_exit(); }
 +}
 +
 +/* ---- the game files --------------------------------------------------------------- */
@@ -4882,6 +5717,7 @@ index 0000000..acc3a1d
 +    post_apply();
 +    audio_apply();
 +    camera_init(menu_rs_speed(&g_menu));
++    ini_tidy();
 +    {   /* the game (this thread) on the highest core the process may use, as in the Melee port; the GE thread
 +         * then takes the next free one. Stays where it is if the move is refused. */
 +        u64 mask = 0;
@@ -4936,6 +5772,363 @@ index 0000000..acc3a1d
 +    fflush(stderr);
 +    return 0;
 +}
+diff --git a/port/switch2/tools/difftest.sh b/port/switch2/tools/difftest.sh
+new file mode 100644
+index 0000000..fbc779a
+--- /dev/null
++++ b/port/switch2/tools/difftest.sh
+@@ -0,0 +1,59 @@
++#!/bin/bash
++# difftest.sh <split dir (before xform.py)> NN [seeds] : run every function of
++# part NN, untransformed and through xform.py, from random states on the host
++# (gcc) and compare everything they did. Needs PSPRECOMP (psprecomp checkout).
++set -e
++SPLIT=$(cd "$1" && pwd); N=$2; SEEDS=${3:-6}
++HERE=$(cd "$(dirname "$0")" && pwd)
++PSPRECOMP=${PSPRECOMP:-$HERE/../../../../psprecomp}
++W=/tmp/dt/$N; mkdir -p $W; cd $W
++INC="-I$PSPRECOMP/include -I$SPLIT"
++F=$HERE/../fastmem.h
++CF="-O2 -w -std=gnu11 -DPSPRECOMP_PREEMPT"
++python3 $HERE/xform.py $SPLIT/recomp_part_$N.c x.c
++cp $SPLIT/recomp_part_$N.c o.c
++gcc $CF $INC -include $F -c o.c -o o.o &
++gcc $CF $INC -include $F -c x.c -o x.o &
++gcc -O2 -w $INC -c $PSPRECOMP/src/vfpu.c -o vfpu.o
++wait
++python3 - <<'EOF'
++import subprocess, re
++def nm(f, flag):
++    return subprocess.run(['nm', flag, f], capture_output=True, text=True).stdout.split('\n')
++defs = set(); und = set()
++for f in ['o.o', 'x.o']:
++    for l in nm(f, '-u'):
++        l = l.split()
++        if l: und.add(l[-1])
++for f in ['o.o', 'x.o', 'vfpu.o']:
++    for l in nm(f, '--defined-only'):
++        l = l.split()
++        if len(l) == 3: defs.add(l[2])
++mine = set('''psp_cpu psp_fast_rd psp_fast_wr psp_dtab psp_dtab_lo psp_dtab_n psp_preempt_ctr
++psp_scc_next psp_read8 psp_read16 psp_read32 psp_read_f32 psp_write8 psp_write16 psp_write32
++psp_write_f32 psp_preempt_point psp_scc_step'''.split())
++out = ['#include <stdint.h>', '#include <stddef.h>', 'void harness_out(uint32_t);']
++for i, s in enumerate(sorted(und - defs - mine)):
++    if s.startswith(('memcpy','memset','sin','cos','pow','log','asin','sqrt','nearbyint','floor','ceil','_GLOBAL','__')): continue
++    if s == 'psp_dispatch':      out.append('void psp_dispatch(uint32_t a) { harness_out(0xD0000000u ^ a); }')
++    elif s == 'psp_syscall':     out.append('void psp_syscall(uint32_t a) { harness_out(0xE0000000u ^ a); }')
++    elif s == 'psp_unimplemented': out.append('void psp_unimplemented(uint32_t a, const char *w) { harness_out(0xF0000000u ^ a); }')
++    elif s == 'psp_hook_find':   out.append('void *psp_hook_find(uint32_t a) { return NULL; }')
++    elif s.startswith('psp2i_'): out.append('int %s(void) { harness_out(%du); return 0; }' % (s, i + 1))
++    elif s.startswith('psp_'):   out.append('void %s(void) { harness_out(%du); }' % (s, i + 1))
++    else: out.append('/* unknown */ char %s[256];' % s)
++open('stubs.c', 'w').write('\n'.join(out) + '\n')
++bodies = sorted({l.split()[2] for l in nm('o.o', '--defined-only') if len(l.split()) == 3 and l.split()[1] == 'T' and re.fullmatch(r'psp_body_[0-9A-F]{8}', l.split()[2])})
++t = ['#include <stdint.h>']
++t += ['void %s(uint32_t);' % b for b in bodies]
++t.append('const struct { uint32_t addr; void (*fn)(uint32_t); } harness_bodies[] = {')
++t += ['{0x%su, %s},' % (b[9:], b) for b in bodies]
++t.append('};\nconst int harness_nbodies = %d;' % len(bodies))
++open('table.c', 'w').write('\n'.join(t) + '\n')
++EOF
++gcc -O1 -w $INC -c $HERE/harness.c -o h.o
++gcc -O1 -w -c stubs.c -o s.o; gcc -O1 -w -c table.c -o t.o
++gcc -o ro h.o o.o vfpu.o s.o t.o -lm
++gcc -o rx h.o x.o vfpu.o s.o t.o -lm
++./ro $SEEDS > ro.txt; ./rx $SEEDS > rx.txt
++echo "part $N: $(wc -l < ro.txt) bodies, $(diff ro.txt rx.txt | grep -c '^<' || true) differ"
+diff --git a/port/switch2/tools/harness.c b/port/switch2/tools/harness.c
+new file mode 100644
+index 0000000..2a4528b
+--- /dev/null
++++ b/port/switch2/tools/harness.c
+@@ -0,0 +1,117 @@
++/* Differential test for xform.py: run every psp_body_* of one part from many
++ * random states and print a hash of everything it did. Built once from the
++ * original part and once from the transformed one; the outputs must match.
++ * Memory is a sparse model behind the slow accessors (psp_fast_rd = NULL), and
++ * every call out of the part goes to a stub that logs the full register file,
++ * scrambles registers, and ends the run after a few calls. */
++#include <psprecomp/cpu.h>
++#include <psprecomp/mem.h>
++#include <psprecomp/vfpu.h>
++#include <psprecomp/dispatch.h>
++#include <setjmp.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++psp_cpu_state psp_cpu;
++uint8_t *psp_fast_rd, *psp_fast_wr;
++psp_fn_t *psp_dtab; uint32_t psp_dtab_lo, psp_dtab_n;
++int psp_preempt_ctr;
++__attribute__((weak)) uint32_t psp_scc_next;
++
++static uint64_t g_h, g_rng;
++static jmp_buf g_jb;
++static int g_tr;
++static int g_calls;
++
++static uint64_t mix(uint64_t h, uint64_t v) { h ^= v + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); return h * 0xBF58476D1CE4E5B9ull; }
++static uint64_t rnd(void) { g_rng ^= g_rng << 13; g_rng ^= g_rng >> 7; g_rng ^= g_rng << 17; return g_rng; }
++
++/* sparse memory: open addressing on word addresses */
++#define MEMN (1u << 16)
++static uint32_t m_addr[MEMN], m_val[MEMN]; static uint8_t m_used[MEMN];
++static int m_find(uint32_t a, int make) {
++    uint32_t j = (a * 2654435761u) & (MEMN - 1);
++    while (m_used[j]) { if (m_addr[j] == a) return (int)j; j = (j + 1) & (MEMN - 1); }
++    if (!make) return -1;
++    m_used[j] = 1; m_addr[j] = a; m_val[j] = (uint32_t)mix(a, 77); return (int)j;
++}
++static uint32_t rw(uint32_t a) { a &= ~3u; int j = m_find(a, 0); return j >= 0 ? m_val[j] : (uint32_t)mix(a, 77); }
++static void ww(uint32_t a, uint32_t v, uint32_t mask) {
++    if (g_tr) printf("  w %08X %08X %08X\n", a, v, mask);
++    a &= ~3u; int j = m_find(a, 1); m_val[j] = (m_val[j] & ~mask) | (v & mask);
++    g_h = mix(g_h, ((uint64_t)a << 32) | (v & mask)); g_h = mix(g_h, mask);
++}
++uint8_t  psp_read8(uint32_t a)  { return (uint8_t)(rw(a) >> ((a & 3) * 8)); }
++uint16_t psp_read16(uint32_t a) { return (uint16_t)(rw(a) >> ((a & 2) * 8)); }
++uint32_t psp_read32(uint32_t a) { return rw(a); }
++float psp_read_f32(uint32_t a) { uint32_t v = rw(a); float f; memcpy(&f, &v, 4); return f; }
++void psp_write8(uint32_t a, uint8_t v)   { ww(a, (uint32_t)v << ((a & 3) * 8), 0xFFu << ((a & 3) * 8)); }
++void psp_write16(uint32_t a, uint16_t v) { ww(a, (uint32_t)v << ((a & 2) * 8), 0xFFFFu << ((a & 2) * 8)); }
++void psp_write32(uint32_t a, uint32_t v) { ww(a, v, 0xFFFFFFFFu); }
++void psp_write_f32(uint32_t a, float f) { uint32_t v; memcpy(&v, &f, 4); ww(a, v, 0xFFFFFFFFu); }
++
++static uint64_t state_hash(void) {
++    uint64_t h = 1;
++    for (int i = 0; i < 32; i++) h = mix(h, psp_cpu.r[i]);
++    h = mix(h, psp_cpu.hi); h = mix(h, psp_cpu.lo); h = mix(h, psp_cpu.fcr31); h = mix(h, psp_cpu.vfpu_cc);
++    uint32_t b[32 + 128]; memcpy(b, psp_cpu.f, 128); memcpy(b + 32, psp_cpu.v, 512);
++    for (int i = 0; i < 160; i++) h = mix(h, b[i]);
++    return h;
++}
++
++/* every call out of the part */
++
++void harness_out(uint32_t id) {
++    g_h = mix(g_h, id); g_h = mix(g_h, state_hash());
++    if (g_tr) { printf("  out %08X:", id); for (int i = 0; i < 32; i++) printf(" %x", psp_cpu.r[i]); printf("\n"); }
++    const uint64_t s = mix(g_h, g_calls);
++    psp_cpu.r[2] = (uint32_t)s; psp_cpu.r[3] = (uint32_t)(s >> 32);
++    psp_cpu.r[4 + (s & 7)] ^= (uint32_t)(s >> 8);
++    psp_cpu.r[16 + ((s >> 3) & 7)] ^= (uint32_t)(s >> 16);
++    psp_cpu.r[8 + ((s >> 6) & 7)] += 4;
++    psp_cpu.hi ^= (uint32_t)s;
++    psp_preempt_ctr = 0;
++    if (++g_calls >= 24) longjmp(g_jb, 1);
++}
++void psp_preempt_point(void) { harness_out(0xFFFF0001u); }
++__attribute__((weak)) void psp_scc_step(uint32_t t) { harness_out(t); }
++
++extern const struct { uint32_t addr; void (*fn)(uint32_t); } harness_bodies[];
++extern const int harness_nbodies;
++
++static uint32_t rnd_reg(void) {
++    switch (rnd() % 5) {
++    case 0: return (uint32_t)(rnd() % 64);
++    case 1: return 0x08800000u + (uint32_t)(rnd() % 0x01000000u) * 4u % 0x01000000u;
++    case 2: return 0x09F00000u + (uint32_t)(rnd() % 0x40000u) * 4u % 0x40000u;
++    case 3: return (uint32_t)rnd();
++    default: return (uint32_t)-(int)(rnd() % 16);
++    }
++}
++
++int main(int argc, char **argv) {
++    const int seeds = argc > 1 ? atoi(argv[1]) : 8;
++    const char *only = getenv("HONLY"); g_tr = only != NULL;
++    for (int b = 0; b < harness_nbodies; b++) {
++        if (only && harness_bodies[b].addr != (uint32_t)strtoul(only, 0, 16)) continue;
++        uint64_t all = 0;
++        for (int s = 0; s < seeds; s++) {
++            g_rng = mix(harness_bodies[b].addr, s) | 1;
++            memset(m_used, 0, sizeof m_used);
++            for (int i = 0; i < 32; i++) psp_cpu.r[i] = rnd_reg();
++            psp_cpu.r[0] = 0;
++            psp_cpu.hi = (uint32_t)rnd(); psp_cpu.lo = (uint32_t)rnd(); psp_cpu.fcr31 = (uint32_t)rnd() & 0x00800000u;
++            for (int i = 0; i < 32; i++) psp_cpu.f[i] = (float)((int)(rnd() % 2001) - 1000) / 8.0f;
++            for (int i = 0; i < 128; i++) psp_cpu.v[i] = (float)((int)(rnd() % 2001) - 1000) / 16.0f;
++            psp_cpu.vfpu_cc = (uint32_t)rnd() & 0x3F;
++            psp_vfpu_pfx_any = 0; psp_preempt_ctr = (int)(rnd() % 4); psp_scc_next = 0;
++            g_h = 0; g_calls = 0;
++            if (!setjmp(g_jb)) harness_bodies[b].fn(harness_bodies[b].addr);
++            g_h = mix(g_h, state_hash());
++            all = mix(all, g_h);
++        }
++        printf("%08X %016llx\n", harness_bodies[b].addr, (unsigned long long)all);
++    }
++    return 0;
++}
+diff --git a/port/switch2/tools/lvq.py b/port/switch2/tools/lvq.py
+new file mode 100644
+index 0000000..bfcd160
+--- /dev/null
++++ b/port/switch2/tools/lvq.py
+@@ -0,0 +1,14 @@
++#!/usr/bin/env python3
++"""lv.q / sv.q in the split parts -> PSP_LVQ / PSP_SVQ (fastmem.h): one RAM
++check for the whole 16-byte block instead of four.  usage: lvq.py <split dir>"""
++import re, glob, sys, os
++lv = re.compile(r'\{ const uint32_t _ad = \(uint32_t\)\((.+?)\) & ~15u; psp_cpu\.v\[(\d+)\] = psp_read_f32\(_ad \+ 0u\); psp_cpu\.v\[(\d+)\] = psp_read_f32\(_ad \+ 4u\); psp_cpu\.v\[(\d+)\] = psp_read_f32\(_ad \+ 8u\); psp_cpu\.v\[(\d+)\] = psp_read_f32\(_ad \+ 12u\); \}')
++sv = re.compile(r'\{ const uint32_t _ad = \(uint32_t\)\((.+?)\) & ~15u; psp_write_f32\(_ad \+ 0u, psp_cpu\.v\[(\d+)\]\); psp_write_f32\(_ad \+ 4u, psp_cpu\.v\[(\d+)\]\); psp_write_f32\(_ad \+ 8u, psp_cpu\.v\[(\d+)\]\); psp_write_f32\(_ad \+ 12u, psp_cpu\.v\[(\d+)\]\); \}')
++n = 0
++for f in sorted(glob.glob(os.path.join(sys.argv[1], 'recomp_part_*.c'))):
++    t = open(f).read()
++    u = lv.sub(lambda m: 'PSP_LVQ((uint32_t)(%s) & ~15u, %s, %s, %s, %s);' % m.groups(), t)
++    u = sv.sub(lambda m: 'PSP_SVQ((uint32_t)(%s) & ~15u, %s, %s, %s, %s);' % m.groups(), u)
++    n += len(lv.findall(t)) + len(sv.findall(t))
++    if u != t: open(f, 'w').write(u)
++print('lvq.py: %d quad loads/stores' % n)
+diff --git a/port/switch2/tools/xform.py b/port/switch2/tools/xform.py
+new file mode 100644
+index 0000000..12cb080
+--- /dev/null
++++ b/port/switch2/tools/xform.py
+@@ -0,0 +1,143 @@
++#!/usr/bin/env python3
++"""Keep guest GPRs in C locals inside each psp_body_* function.
++
++Within a body every r_<name> becomes a local R_<name>, loaded from psp_cpu.r[]
++at entry. Before anything that may read or change psp_cpu.r[] (a call into
++other guest code, dispatch, syscalls, imports, hooks, preemption points) the
++registers this function writes are stored back, and afterwards all cached
++registers are reloaded. Every return stores back. r_ra stays in memory (host
++code reads it during slow memory accesses); r_zero becomes 0.
++
++usage: xform.py in.c out.c   (prints stats on stderr)
++"""
++import re, sys
++
++REGS = ['zero','at','v0','v1','a0','a1','a2','a3','t0','t1','t2','t3','t4','t5','t6','t7',
++        's0','s1','s2','s3','s4','s5','s6','s7','t8','t9','k0','k1','gp','sp','fp','ra']
++IDX = {n: i for i, n in enumerate(REGS)}
++NOCACHE = {'ra', 'zero'}
++
++# Calls known not to touch psp_cpu.r[] (they take values and return values).
++PURE = set('''psp_read8 psp_read16 psp_read32 psp_read_f32 psp_write8 psp_write16 psp_write32
++psp_write_f32 psp_sll psp_srl psp_sra psp_sltu psp_slt psp_lwl psp_lwr psp_swl psp_swr psp_ins
++psp_ext psp_bits_to_f32 psp_f32_to_bits psp_fpu_set_cond psp_fcmp psp_fpu_cond psp_mult psp_multu
++psp_div psp_divu psp_madd psp_maddu psp_msub psp_msubu psp_seb psp_seh psp_f2w psp_fabs psp_min
++psp_max psp_rotr psp_clz psp_clo psp_wsbh psp_wsbw psp_bitrev psp_fsqrt psp_mtv psp_mfv
++PSP_LVQ PSP_SVQ PSP_MARK PSP_SP_CALL PSP_SP_CHECK PSP_SP_ENTER psp_hook_find
++if while for switch return sizeof'''.split())
++def pure(name):
++    return name in PURE or (name.startswith('psp_v') and not name.startswith('psp_vblank'))
++
++TOK = re.compile(r'\br_([a-z0-9]{2,4})\b')
++ASSIGN = re.compile(r'\bR_([a-z0-9]{2,4})\s*(?:[-+*/|&^%]|<<|>>)?=(?!=)')
++CALL = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(')
++
++def match_paren(s, i):
++    """s[i] == '('; return index after the matching ')'."""
++    d = 0; q = False
++    while i < len(s):
++        c = s[i]
++        if q:
++            if c == '\\': i += 1
++            elif c == '"': q = False
++        elif c == '"': q = True
++        elif c == '(': d += 1
++        elif c == ')':
++            d -= 1
++            if d == 0: return i + 1
++        i += 1
++    raise ValueError('unbalanced')
++
++def strip_comments(line):
++    return re.sub(r'/\*.*?\*/', '', line)
++
++def transform_body(lines, stats):
++    code = [strip_comments(l) for l in lines]
++    text = '\n'.join(code)
++    regs = sorted({m.group(1) for m in TOK.finditer(text)} - NOCACHE, key=lambda n: IDX.get(n, 99))
++    regs = [r for r in regs if r in IDX]
++    if not regs:
++        return None
++    occ = sum(1 for m in TOK.finditer(text) if m.group(1) in regs)
++    calls = [m for m in CALL.finditer(text) if not pure(m.group(1))]
++    ncall = len(calls)
++    nret = text.count('return;') + 1
++    tmp = TOK.sub(lambda m: 'R_' + m.group(1) if m.group(1) in regs else m.group(0), text)
++    written = sorted({m.group(1) for m in ASSIGN.finditer(tmp)} & set(regs), key=lambda n: IDX[n])
++    cost = len(regs) + ncall * (len(written) + len(regs)) + nret * len(written)
++    if occ * 4 < cost:
++        stats['skipped'] += 1
++        return None
++    stats['done'] += 1
++    flush = ' '.join('psp_cpu.r[%d] = R_%s;' % (IDX[r], r) for r in written)
++    reload = ' '.join('R_%s = psp_cpu.r[%d];' % (r, IDX[r]) for r in regs)
++    out = []
++    for raw in lines:
++        # keep comment text untouched; rewrite code outside comments
++        parts = re.split(r'(/\*.*?\*/)', raw)
++        for k in range(0, len(parts), 2):
++            p = parts[k]
++            p = TOK.sub(lambda m: ('0u' if m.group(1) == 'zero' else
++                                   'R_' + m.group(1) if m.group(1) in regs else m.group(0)), p)
++            p = re.sub(r'\breturn;', '__RET__', p)
++            p = rewrite_calls(p, flush, reload)
++            p = p.replace('__RET__', '{ %s return; }' % flush if flush else 'return;')
++            parts[k] = p
++        out.append(''.join(parts))
++    # declarations after PSP_SP_ENTER(); and a store-back before the closing brace
++    decl = '    uint32_t %s;' % ', '.join('R_%s = psp_cpu.r[%d]' % (r, IDX[r]) for r in regs)
++    for i, l in enumerate(out):
++        if 'PSP_SP_ENTER();' in l:
++            out.insert(i + 1, decl); break
++    else:
++        raise ValueError('no PSP_SP_ENTER')
++    if flush:
++        out.insert(len(out) - 1, '    ' + flush)
++    return out
++
++def rewrite_calls(p, flush, reload):
++    res = []; i = 0
++    while True:
++        m = CALL.search(p, i)
++        if not m:
++            res.append(p[i:]); break
++        name = m.group(1)
++        if pure(name) or name == 'PSP_ENTER' or p[max(0, m.start() - 5):m.start()].endswith('void '):
++            res.append(p[i:m.end()]); i = m.end(); continue
++        j = match_paren(p, m.end() - 1)
++        call = p[m.start():j]
++        res.append(p[i:m.start()])
++        if name == 'PSP_LOOP':
++            res.append('if (PSP_LOOP_DUE()) { %s PSP_LOOP_DO(%s); %s }' % (flush, p[m.end():j-1], reload))
++            # swallow the ';' that followed PSP_LOOP(...)
++            k = j
++            while k < len(p) and p[k] == ' ': k += 1
++            if k < len(p) and p[k] == ';': j = k + 1
++            i = j; continue
++        tail = re.match(r'\s*;\s*__RET__', p[j:])
++        if tail:
++            res.append('{ %s %s; return; }' % (flush, call)); i = j + tail.end(); continue
++        res.append('({ %s %s; %s })' % (flush, call, reload))
++        i = j
++    return ''.join(res)
++
++def main():
++    src, dst = sys.argv[1], sys.argv[2]
++    lines = open(src).read().split('\n')
++    stats = {'done': 0, 'skipped': 0}
++    out = []; i = 0
++    hdr = re.compile(r'^void psp_body_[0-9A-F]{8}\(uint32_t _entry\) \{$')
++    while i < len(lines):
++        if hdr.match(lines[i]):
++            j = i + 1
++            while lines[j] != '}': j += 1
++            body = lines[i:j + 1]
++            new = transform_body(body, stats)
++            out.extend(new if new is not None else body)
++            i = j + 1
++        else:
++            out.append(lines[i]); i += 1
++    open(dst, 'w').write('\n'.join(out))
++    print('%s: %d bodies cached, %d left' % (src, stats['done'], stats['skipped']), file=sys.stderr)
++
++main()
 diff --git a/port/switches.txt b/port/switches.txt
 index 9b01987..81c8774 100644
 --- a/port/switches.txt

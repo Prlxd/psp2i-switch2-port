@@ -1,5 +1,21 @@
+diff --git a/include/psprecomp/dispatch.h b/include/psprecomp/dispatch.h
+index e65c318..85dea64 100644
+--- a/include/psprecomp/dispatch.h
++++ b/include/psprecomp/dispatch.h
+@@ -36,6 +36,11 @@ psp_fn_t psp_lookup(uint32_t addr);
+  * (below) rather than crashing, so bring-up gets a report naming the address
+  * instead of an access violation. */
+ void psp_dispatch(uint32_t addr);
++/* A flat table over the registered range (built on first dispatch, dropped by
++ * any later registration): entry (addr - psp_dtab_lo) / 4. psp_dtab_n is 0
++ * while it is not valid, so a caller indexing it falls back to psp_dispatch. */
++extern psp_fn_t *psp_dtab;
++extern uint32_t psp_dtab_lo, psp_dtab_n;
+ /* The calling PSP thread stops for good (waits for vblanks forever), as one
+  * spinning in a one-instruction `j .` does on hardware; the rest keeps running. */
+ void psp_park_thread(void);
 diff --git a/include/psprecomp/hle.h b/include/psprecomp/hle.h
-index a776c24..b3a5793 100644
+index a776c24..ea6369f 100644
 --- a/include/psprecomp/hle.h
 +++ b/include/psprecomp/hle.h
 @@ -40,6 +40,19 @@ int psp_hle_is_named(int index);
@@ -22,7 +38,7 @@ index a776c24..b3a5793 100644
  
  /* Look up what is registered, for reporting. Returns NULL if absent. */
  const char *psp_hle_name(uint32_t nid);
-@@ -151,8 +164,11 @@ uint64_t psp_ge_pixels(void);
+@@ -151,8 +164,13 @@ uint64_t psp_ge_pixels(void);
   * on the hardware, beside the game. init runs first on that thread. */
  int  psp_ge_thread_start(void (*init)(void));
  int  psp_ge_threaded(void);
@@ -30,11 +46,13 @@ index a776c24..b3a5793 100644
 +void psp_ge_thread_stop(void (*fini)(void));
  int  psp_ge_on_thread(void);          /* the caller is the GE thread */
  void psp_ge_wait_idle(void);          /* until it has done everything handed to it */
++uint64_t psp_ge_pushed(void);        /* work handed to it so far (a count): unchanged = nothing new since */
++uint64_t psp_ge_wait_idle_count(void); /* psp_ge_wait_idle, returning psp_ge_pushed() as it was when idle */
 +void psp_ge_job_done_with_memory(void); /* a GE-thread job: done with PSP memory, idle waiters may go */
  /* fn(arg) on the GE thread after what is queued (wait: until it ran); here
   * and now without the thread. */
  void psp_ge_call(void (*fn)(void *), void *arg, int wait);
-@@ -306,6 +322,13 @@ int      psp_sched_run(uint32_t entry, uint32_t arglen, uint32_t argp,
+@@ -306,6 +324,13 @@ int      psp_sched_run(uint32_t entry, uint32_t arglen, uint32_t argp,
                         uint32_t prio, uint32_t stack_size, uint32_t gp);
  int      psp_sched_active(void);
  uint64_t psp_sched_now_us(void);
@@ -83,7 +101,7 @@ index ea82360..fde7e7c 100644
  
  /* `c.<cond>.s` condition codes. The distinction that matters is *ordered* vs
 diff --git a/include/psprecomp/render.h b/include/psprecomp/render.h
-index b416c5c..01f59d1 100644
+index b416c5c..d3f68b5 100644
 --- a/include/psprecomp/render.h
 +++ b/include/psprecomp/render.h
 @@ -11,7 +11,9 @@
@@ -115,12 +133,13 @@ index b416c5c..01f59d1 100644
  } psp_gpu_state;
  
  /* A transformed triangle draw with the vertex work left to the GPU (draw_tl):
-@@ -193,11 +200,18 @@ void psp_gpu_cpu_sync(void);
+@@ -193,11 +200,19 @@ void psp_gpu_cpu_sync(void);
  /* Diagnostics: describe every draw of the next whole frame (target, vertex
   * format, state, first vertices) into the text file `path`. */
  void psp_gpu_dump_next_frame(const char *path);
 +void  psp_gpu_track_dump(FILE *out);         /* the last frames' character positions (diagnostics) */
-+char *psp_gpu_dump_take(size_t *len);        /* the finished dump (free it), or NULL */
++char *psp_gpu_dump_take(size_t *len);
++extern void (*psp_gpu_capture_hook)(const char *why);   /* test builds: called mid-dump, on the GE thread */        /* the finished dump (free it), or NULL */
  
  /* For backends: decode the current texture (level 0, as the draw state
   * describes it) into tex_w*tex_h RGBA8 pixels, 0xAABBGGRR. */
@@ -135,8 +154,69 @@ index b416c5c..01f59d1 100644
  
  #endif
 \ No newline at end of file
+diff --git a/src/dispatch.c b/src/dispatch.c
+index 7e1716e..d31cbc9 100644
+--- a/src/dispatch.c
++++ b/src/dispatch.c
+@@ -50,7 +50,32 @@ static void grow(void) {
+     g_cap = ncap;
+ }
+ 
++psp_fn_t *psp_dtab;
++uint32_t psp_dtab_lo, psp_dtab_n;
++
++/* The flat table: one load per indirect call instead of a hash probe. */
++static int g_dtab_ok = 1;   /* 0: building failed, stay on the hash table */
++static void dtab_build(void) {
++    g_dtab_ok = 0;
++    uint32_t lo = 0xFFFFFFFFu, hi = 0;
++    for (uint32_t i = 0; i < g_cap; i++)
++        if (g_table[i].used && !(g_table[i].addr & 3)) {
++            if (g_table[i].addr < lo) lo = g_table[i].addr;
++            if (g_table[i].addr > hi) hi = g_table[i].addr;
++        }
++    if (lo > hi || (hi - lo) / 4 + 1 > (64u << 20) / sizeof(psp_fn_t)) return;
++    const uint32_t n = (hi - lo) / 4 + 1;
++    psp_fn_t *t = (psp_fn_t *)calloc(n, sizeof *t);
++    if (!t) return;
++    for (uint32_t i = 0; i < g_cap; i++)
++        if (g_table[i].used && !(g_table[i].addr & 3)) t[(g_table[i].addr - lo) / 4] = g_table[i].fn;
++    free(psp_dtab);
++    psp_dtab = t; psp_dtab_lo = lo; psp_dtab_n = n; g_dtab_ok = 1;
++}
++static void dtab_drop(void) { psp_dtab_n = 0; g_dtab_ok = 1; }
++
+ void psp_register(uint32_t addr, psp_fn_t fn) {
++    dtab_drop();
+     if (!g_table || (g_count + 1) * 4 >= g_cap * 3) grow();   /* keep load < 0.75 */
+     if (!g_table) return;
+ 
+@@ -71,6 +96,7 @@ void psp_register(uint32_t addr, psp_fn_t fn) {
+  * function entry runs the whole function, a label thunk enters partway through,
+  * and if an address is both then the entry is the correct answer. */
+ void psp_register_label(uint32_t addr, psp_fn_t fn) {
++    dtab_drop();
+     if (!g_table || (g_count + 1) * 4 >= g_cap * 3) grow();
+     if (!g_table) return;
+ 
+@@ -204,6 +230,7 @@ void psp_dispatch(uint32_t addr) {
+         g_budget = 0;                 /* fire once */
+         if (g_over) g_over();
+     }
++    if (!psp_dtab_n && g_dtab_ok && g_table) dtab_build();
+     psp_fn_t fn = psp_lookup(addr);
+     if (fn) {
+         /* Log the first few *successful* indirect calls. Every session so far
+@@ -232,6 +259,7 @@ uint32_t psp_dispatch_count(void)  { return g_count; }
+ uint64_t psp_dispatch_misses(void) { return g_misses; }
+ 
+ void psp_dispatch_reset(void) {
++    dtab_drop();
+     free(g_table);
+     g_table = NULL;
+     g_cap = g_count = 0;
 diff --git a/src/hle/ge.c b/src/hle/ge.c
-index 3236fc8..94589e7 100644
+index 3236fc8..86ee67c 100644
 --- a/src/hle/ge.c
 +++ b/src/hle/ge.c
 @@ -175,8 +175,16 @@ static int on_worker(void) { return GetCurrentThreadId() == g_worker_id; }
@@ -156,7 +236,31 @@ index 3236fc8..94589e7 100644
  #endif
  
  /* Jobs, in order: run the lists (RUN), or host work (psp_ge_call). */
-@@ -241,14 +249,29 @@ void psp_ge_wait_idle(void) {
+@@ -229,26 +237,53 @@ void psp_ge_poll(void) {
+     }
+ }
+ 
++static volatile uint64_t g_pushed;
++uint64_t psp_ge_pushed(void) { return __atomic_load_n(&g_pushed, __ATOMIC_ACQUIRE); }
+ static void push_job(void (*fn)(void *), void *arg) {   /* under the lock */
+     while (g_job_tail - g_job_head >= JOBS) WAIT(g_idle_cv);
+     if (!fn && g_job_tail != g_job_head && !g_job[(g_job_tail - 1) % JOBS].fn) return;   /* a RUN is already queued */
+     g_job[g_job_tail++ % JOBS] = (ge_job){ fn, arg };
++    __atomic_add_fetch(&g_pushed, 1, __ATOMIC_RELEASE);
+     WAKE(g_work_cv);
+ }
+ 
+ /* Until the GE thread has done everything handed to it. */
++uint64_t psp_ge_wait_idle_count(void) {
++    if (!g_threaded || on_worker()) return psp_ge_pushed();
++    LOCK();
++    while (g_job_head != g_job_tail || g_worker_busy) WAIT(g_idle_cv);
++    const uint64_t n = g_pushed;                 /* under the lock: nothing can be handed over in between */
++    UNLOCK();
++    return n;
++}
++
+ void psp_ge_wait_idle(void) {
      if (!g_threaded || on_worker()) return;
      LOCK();
      if (g_job_head != g_job_tail || g_worker_busy) {
@@ -186,7 +290,7 @@ index 3236fc8..94589e7 100644
  /* Host work on the GE thread, after what is queued: wait = 1 returns once it
   * ran. Without the thread (or on it) it runs here and now. */
  typedef struct { void (*fn)(void *); void *arg; volatile int done; } ge_sync;
-@@ -442,7 +465,7 @@ static void run_queues(void) {
+@@ -442,7 +477,7 @@ static void run_queues(void) {
      }
  }
  
@@ -195,7 +299,7 @@ index 3236fc8..94589e7 100644
  static void worker_loop(void) {
      if (g_worker_init) g_worker_init();
      LOCK();
-@@ -458,10 +481,13 @@ static void worker_loop(void) {
+@@ -458,10 +493,13 @@ static void worker_loop(void) {
          if (j.fn) j.fn(j.arg); else run_queues();
          if (j.fn) g_job_us += psp_sched_now_us() - t0;
          LOCK();
@@ -209,7 +313,7 @@ index 3236fc8..94589e7 100644
  #else
  static void *worker_main(void *p) { (void)p; worker_loop(); return NULL; }
  #endif
-@@ -477,6 +503,22 @@ int psp_ge_thread_start(void (*init)(void)) {
+@@ -477,6 +515,22 @@ int psp_ge_thread_start(void (*init)(void)) {
      if (!h) return -1;
      SetThreadPriority(h, THREAD_PRIORITY_ABOVE_NORMAL);
      CloseHandle(h);
@@ -232,7 +336,7 @@ index 3236fc8..94589e7 100644
  #else
      if (pthread_create(&g_worker, NULL, worker_main, NULL) != 0) return -1;
  #endif
-@@ -615,3 +657,27 @@ void psp_ge_register(void) {
+@@ -615,3 +669,27 @@ void psp_ge_register(void) {
      psp_hle_register(0xE47E40E4, "sceGe_user", "sceGeEdramGetAddr",        hle_EdramGetAddr);
      psp_hle_register(0x1F6752AD, "sceGe_user", "sceGeEdramGetSize",        hle_EdramGetSize);
  }
@@ -261,7 +365,7 @@ index 3236fc8..94589e7 100644
 +    g_threaded = 0;
 +}
 diff --git a/src/hle/gpu.c b/src/hle/gpu.c
-index 454c7d5..e56c535 100644
+index 454c7d5..5b2a0f0 100644
 --- a/src/hle/gpu.c
 +++ b/src/hle/gpu.c
 @@ -61,6 +61,7 @@ static float    g_bone[8 * 12];
@@ -443,7 +547,7 @@ index 454c7d5..e56c535 100644
  }
  
  /* One triangle, to the software rasterizer or the hardware list. Flat shading
-@@ -1276,13 +1368,27 @@ static FILE *g_dump_file;
+@@ -1276,13 +1368,30 @@ static FILE *g_dump_file;
  
  /* Describe every draw of the next whole frame into `path` (F12 in the host
   * window). Same format as PSP2I_GE_DUMP_FLIP, which goes to stderr. */
@@ -453,10 +557,13 @@ index 454c7d5..e56c535 100644
 +static char *g_dump_mem;
 +static size_t g_dump_len;
 +static volatile int g_dump_done;
++void (*psp_gpu_capture_hook)(const char *why);
++static int g_cap_done;
  void psp_gpu_dump_next_frame(const char *path) {
 -    if (g_dump_req) return;                      /* one at a time */
 -    g_dump_file = fopen(path, "w");
 -    if (!g_dump_file) { fprintf(stderr, "ge-dump: cannot write %s\n", path); return; }
++    g_cap_done = 0;
 +    (void)path;
 +    if (g_dump_req || g_dump_done) return;       /* one at a time */
 +    g_dump_mem = NULL; g_dump_len = 0;
@@ -475,7 +582,7 @@ index 454c7d5..e56c535 100644
  }
  
  /* PSP2I_GE_DUMP_FLIP=N: describe every draw of frame N (counted in display
-@@ -1300,8 +1406,8 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
+@@ -1300,8 +1409,8 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
      if (g_dump_req) {
          if (g_dump_flip < 0) g_dump_flip = (long)psp_display_flips() + 1;
          if (psp_display_flips() > (uint64_t)g_dump_flip) {
@@ -486,7 +593,7 @@ index 454c7d5..e56c535 100644
              g_dump_req = 0; g_dump_flip = -1;
          }
      }
-@@ -1326,9 +1432,23 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
+@@ -1326,9 +1435,23 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
              R[0xC9], R[0xCA] & 0xFFFFFF, R[0xDF], R[0xE0] & 0xFFFFFF, R[0xE1] & 0xFFFFFF, R[0xDB],
              R[0x27] & 1, R[0xE8] & 0xFFFFFF, R[0xE9] & 0xFF, R[0xE7] & 1, R[0x55] & 0xFFFFFF, R[0x58] & 0xFF,
              R[0x50] & 1, R[0xC5], R[0xC6], R[0xC7]);
@@ -511,7 +618,7 @@ index 454c7d5..e56c535 100644
                  i, p->s.x, p->s.y, p->s.z, p->s.u, p->s.v, p->s.r, p->s.g, p->s.b, p->s.a,
                  p->clip[0], p->clip[1], p->clip[2], p->clip[3]);
      }
-@@ -1372,6 +1492,7 @@ static int hw_draw(uint32_t type, const pvtx *buf, uint32_t n);
+@@ -1372,6 +1495,7 @@ static int hw_draw(uint32_t type, const pvtx *buf, uint32_t n);
   * through mode, clear mode, points, lines and sprites keep the CPU path. */
  
  static void fill_hw_state(psp_gpu_state *st);
@@ -519,7 +626,7 @@ index 454c7d5..e56c535 100644
  static int g_gpu_tl = 1;
  static uint64_t g_tl_draws, g_tl_refused;
  void psp_gpu_set_gpu_transform(int on) { g_gpu_tl = on != 0; }
-@@ -1493,7 +1614,9 @@ static int tl_draw(uint32_t type, uint32_t n, uint32_t vaddr, uint32_t iaddr, ui
+@@ -1493,7 +1617,9 @@ static int tl_draw(uint32_t type, uint32_t n, uint32_t vaddr, uint32_t iaddr, ui
      return 1;
  }
  
@@ -529,7 +636,7 @@ index 454c7d5..e56c535 100644
      const uint32_t vt = R[0x12];
      layout L;
      make_layout(vt, &L);
-@@ -1528,6 +1651,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+@@ -1528,6 +1654,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
          read_one(vaddr + idx * (uint32_t)morph_stride, vt, &L, &rv);
          pvtx *o = &buf[i];
          memset(o, 0, sizeof *o);
@@ -537,7 +644,7 @@ index 454c7d5..e56c535 100644
          material_or_vertex(&rv, &o->s);
          if (g_through) {
              tex_coords(&rv, &o->s);
-@@ -1538,6 +1662,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+@@ -1538,6 +1665,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
              if (skin) psp_ge_skin(g_bone, rv.w, (int)VT_NWEIGHT(vt), rv.pos, rv.nrm, mp, mn);
              else { memcpy(mp, rv.pos, sizeof mp); memcpy(mn, rv.nrm, sizeof mn); }
              psp_ge_mul43(g_world, mp, wp);
@@ -545,7 +652,29 @@ index 454c7d5..e56c535 100644
              if (lit || map_mode == 2) {
                  if (R[0x51] & 1) for (int k = 0; k < 3; k++) mn[k] = -mn[k];   /* reverse normals */
                  psp_ge_mul33(g_world, mn, wn);
-@@ -1754,6 +1879,23 @@ uint64_t psp_gpu_verify_report(FILE *out) {
+@@ -1559,7 +1687,20 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+     }
+ 
+     dump_draw(type, n, buf);
+-    if (g_hw && !g_ref) { hw_draw(type, buf, n); return; }
++    if (g_hw && !g_ref) {
++        hw_draw(type, buf, n);
++        /* Test builds: in a dumped frame, the target's colour and depth just
++         * after the first big depth-tested draw inside a window (a full map). */
++        if (psp_gpu_capture_hook && g_dump_req && g_dump_file && !g_cap_done &&
++            psp_display_flips() == (uint64_t)g_dump_flip && n >= 100 && g_sx0 > 0 && (R[0x23] & 1)) {
++            g_cap_done = 1;
++            char why[128];
++            snprintf(why, sizeof why, "after a draw of %u vertices, zfunc %u, scissor %d,%d-%d,%d", n, R[0xDE] & 7, g_sx0, g_sy0, g_sx1, g_sy1);
++            fprintf(g_dump_file, "ge-dump: CAPTURE HERE (%s)\n", why);
++            psp_gpu_capture_hook(why);
++        }
++        return;
++    }
+     /* PSP2I_GPU_VERIFY=N checks every Nth primitive (1 = all of them). */
+     if (g_verify < 0) { const char *e = getenv("PSP2I_GPU_VERIFY"); g_verify = e ? (atoi(e) > 0 ? atoi(e) : 1) : 0; }
+     static uint64_t nth;
+@@ -1754,6 +1895,23 @@ uint64_t psp_gpu_verify_report(FILE *out) {
  
  /* ---- hardware backend: draw state and helpers ------------------------------------ */
  
@@ -569,7 +698,7 @@ index 454c7d5..e56c535 100644
  static void fill_hw_state(psp_gpu_state *st) {
      memset(st, 0, sizeof *st);
      st->fb_addr = g_fb; st->fb_stride = g_fbw; st->fb_fmt = g_psm;
-@@ -1794,11 +1936,15 @@ static void fill_hw_state(psp_gpu_state *st) {
+@@ -1794,11 +1952,15 @@ static void fill_hw_state(psp_gpu_state *st) {
      st->bsrc = (int)(R[0xDF] & 0xF); st->bdst = (int)((R[0xDF] >> 4) & 0xF); st->beq = (int)((R[0xDF] >> 8) & 0xF);
      st->fixa = R[0xE0] & 0xFFFFFF; st->fixb = R[0xE1] & 0xFFFFFF;
      st->mask_rgb = R[0xE8] & 0xFFFFFF; st->mask_a = R[0xE9] & 0xFF;
@@ -586,7 +715,7 @@ index 454c7d5..e56c535 100644
      for (uint32_t y = 0; y < h; y++)
          for (uint32_t x = 0; x < w; x++)
              out[y * w + x] = F.ok && g_tex ? fast_texel(x, y) : fetch_texel(x, y);
-@@ -1816,6 +1962,104 @@ static uint64_t hash_bytes(uint64_t h, const uint8_t *p, size_t n) {
+@@ -1816,6 +1978,104 @@ static uint64_t hash_bytes(uint64_t h, const uint8_t *p, size_t n) {
      return h;
  }
  
@@ -691,7 +820,7 @@ index 454c7d5..e56c535 100644
  uint64_t psp_gpu_texture_hash(void) {
      static const int bpp_of[11] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8 };
      const int psm = (int)(R[0xC3] & 0xF);
-@@ -1982,6 +2226,8 @@ void psp_gpu_cmd(uint32_t cmd, uint32_t arg) {
+@@ -1982,6 +2242,8 @@ void psp_gpu_cmd(uint32_t cmd, uint32_t arg) {
          uint32_t src = (R[0xB0] & 0xFFFFF0u) | ((R[0xB1] & 0x0F0000u) << 8);
          uint8_t *p = mem(src, n);
          if (p && n <= sizeof g_clut) memcpy(g_clut, p, n);
@@ -1356,3 +1485,60 @@ index ecde5e6..9d04d10 100644
  
      float in[4], out[4];
      for (int i = 0; i < vn; i++) in[i] = psp_cpu.v[t[i]];
+diff --git a/tools/allegrexrecomp/emit.c b/tools/allegrexrecomp/emit.c
+index 6a84c1f..36112dd 100644
+--- a/tools/allegrexrecomp/emit.c
++++ b/tools/allegrexrecomp/emit.c
+@@ -1661,6 +1661,22 @@ static void emit_header(FILE *f, const a_analysis *an, const emit_opts *o) {
+         "#  define PSP_SP_CHECK(a) psp_trace_sp(a, _sp0, r_sp)\n"
+         "#  define PSP_SP_CALL(t,a,b) psp_trace_sp_call(t, a, b)\n"
+         "#  define PSP_MARK(a)  psp_trace_mark(a)\n"
++        "#elif defined(PSPRECOMP_PREEMPT)\n"
++        "/* Preemption points (threadman.c psp_preempt_point): every function entry\n"
++        " * and loop back-edge counts down, and every few thousand the scheduler gets\n"
++        " * to deliver a due vblank or timer -- so a low-priority thread that computes\n"
++        " * for a long time without a firmware call (a loader decompressing) no longer\n"
++        " * holds the game's main thread past its frame, as the PSP's interrupts\n"
++        " * would not have let it. */\n"
++        "extern int psp_preempt_ctr __attribute__((visibility(\"hidden\")));\n"
++        "void psp_preempt_point(void) __attribute__((visibility(\"hidden\")));\n"
++        "#  define PSP_PREEMPT() (__builtin_expect(--psp_preempt_ctr < 0, 0) ? psp_preempt_point() : (void)0)\n"
++        "#  define PSP_ENTER(a) PSP_PREEMPT()\n"
++        "#  define PSP_LOOP(a)  PSP_PREEMPT()\n"
++        "#  define PSP_SP_ENTER()  ((void)0)\n"
++        "#  define PSP_SP_CHECK(a) ((void)0)\n"
++        "#  define PSP_SP_CALL(t,a,b) ((void)0)\n"
++        "#  define PSP_MARK(a)  ((void)0)\n"
+         "#else\n"
+         "#  define PSP_ENTER(a) ((void)0)\n"
+         "#  define PSP_LOOP(a)  ((void)0)\n"
+diff --git a/tools/allegrexrecomp/main.c b/tools/allegrexrecomp/main.c
+index 3163e4c..c646de1 100644
+--- a/tools/allegrexrecomp/main.c
++++ b/tools/allegrexrecomp/main.c
+@@ -571,6 +571,25 @@ static int load_and_discover(const char *path, psp_blob *b, elf_info *e,
+         }
+     }
+ 
++    /* Extra entry points the heuristics miss (functions only reached through
++     * computed pointers): one hex address per line in $PSPRECOMP_EXTRA_SEEDS. */
++    {
++        const char *ef = getenv("PSPRECOMP_EXTRA_SEEDS");
++        FILE *fp = ef ? fopen(ef, "r") : NULL;
++        if (fp) {
++            char line[128]; int nx = 0;
++            while (fgets(line, sizeof line, fp)) {
++                char *endp; unsigned long v = strtoul(line, &endp, 16);
++                if (endp == line || line[0] == '#') continue;
++                uint32_t *bigger = (uint32_t *)realloc(seeds, (size_t)(nseeds + 1) * sizeof *seeds);
++                if (!bigger) break;
++                seeds = bigger; seeds[nseeds++] = (uint32_t)v; nx++;
++            }
++            fclose(fp);
++            fprintf(stderr, "extra seeds from %s: %d\n", ef, nx);
++        }
++    }
++
+     int rc = a_discover(an, seeds, nseeds);
+     free(seeds);
+     if (rc != 0) {
