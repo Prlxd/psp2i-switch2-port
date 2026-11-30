@@ -67,15 +67,16 @@ index a776c24..ea6369f 100644
  uint64_t psp_display_flips(void);    /* sceDisplaySetFrameBuf calls */
  /* Called on every sceDisplayWaitVblank* (kind 0) and sceDisplayGetVcount
 diff --git a/include/psprecomp/mem.h b/include/psprecomp/mem.h
-index dcd65b5..89d697f 100644
+index dcd65b5..1edc7de 100644
 --- a/include/psprecomp/mem.h
 +++ b/include/psprecomp/mem.h
-@@ -101,6 +101,8 @@ void psp_mem_set_read_watch_hook(void (*fn)(uint32_t watched, uint32_t addr));
+@@ -101,6 +101,9 @@ void psp_mem_set_read_watch_hook(void (*fn)(uint32_t watched, uint32_t addr));
  uint8_t  psp_read8 (uint32_t addr);
  uint16_t psp_read16(uint32_t addr);
  uint32_t psp_read32(uint32_t addr);
 +/* Main RAM while plain accesses need no checks (else NULL): see mem.c. */
 +extern uint8_t *psp_fast_rd, *psp_fast_wr;
++extern uint32_t psp_fast_rd_lim, psp_fast_wr_lim;   /* 0 while the pointers are NULL */
  float    psp_read_f32(uint32_t addr);
  
  void psp_write8 (uint32_t addr, uint8_t  val);
@@ -1267,10 +1268,10 @@ index a6f8a4b..32ba102 100644
  #include <stdlib.h>
  #include <string.h>
 diff --git a/src/mem.c b/src/mem.c
-index 3858105..0fde267 100644
+index 3858105..01329d2 100644
 --- a/src/mem.c
 +++ b/src/mem.c
-@@ -13,9 +13,15 @@ uint64_t   psp_mem_bad_access;
+@@ -13,9 +13,16 @@ uint64_t   psp_mem_bad_access;
  /* Watch writes to one address. "Which code writes this word" is a question
   * that came up repeatedly and could only be answered by guessing; the write
   * path is the one place that can answer it directly. */
@@ -1279,6 +1280,7 @@ index 3858105..0fde267 100644
 + * access -- no read watch, no write watch or trace, no module mapped outside
 + * RAM -- else NULL, and every access goes through psp_read / psp_write. */
 +uint8_t *psp_fast_rd, *psp_fast_wr;
++uint32_t psp_fast_rd_lim, psp_fast_wr_lim;
 +static void fast_update(void);
  static uint32_t g_wwatch;
  static int g_whits;
@@ -1287,7 +1289,7 @@ index 3858105..0fde267 100644
  int psp_mem_watch_hits(void) { return g_whits; }
  
  static void (*g_watch_hook)(uint32_t addr, uint32_t value);
-@@ -24,7 +30,7 @@ void psp_mem_set_watch_hook(void (*fn)(uint32_t addr, uint32_t value)) { g_watch
+@@ -24,7 +31,7 @@ void psp_mem_set_watch_hook(void (*fn)(uint32_t addr, uint32_t value)) { g_watch
  /* Write trace: every guest write while switched on (a host brackets one
   * packet handler with it to see everything that handler stores). */
  static void (*g_wtrace)(uint32_t addr, uint32_t width, uint32_t value);
@@ -1296,7 +1298,7 @@ index 3858105..0fde267 100644
  
  static void note_write(uint32_t addr, uint32_t width, uint32_t value) {
      if (g_wtrace) g_wtrace(addr, width, value);
-@@ -44,9 +50,10 @@ static uint32_t g_rwatch[MAX_RWATCH];
+@@ -44,9 +51,10 @@ static uint32_t g_rwatch[MAX_RWATCH];
  static int g_rwatch_n;
  static void (*g_rwatch_hook)(uint32_t watched, uint32_t addr);
  void psp_mem_watch_read(uint32_t addr) {
@@ -1308,7 +1310,7 @@ index 3858105..0fde267 100644
  }
  void psp_mem_set_read_watch_hook(void (*fn)(uint32_t watched, uint32_t addr)) { g_rwatch_hook = fn; }
  
-@@ -101,6 +108,7 @@ int psp_mem_init(void) {
+@@ -101,6 +109,7 @@ int psp_mem_init(void) {
          return -1;
      }
      psp_mem_bad_access = 0;
@@ -1316,7 +1318,7 @@ index 3858105..0fde267 100644
      return 0;
  }
  
-@@ -109,6 +117,7 @@ void psp_mem_free(void) {
+@@ -109,6 +118,7 @@ void psp_mem_free(void) {
      free(psp_mem.vram);
      free(psp_mem.scratch);
      psp_mem.ram = psp_mem.vram = psp_mem.scratch = NULL;
@@ -1324,7 +1326,7 @@ index 3858105..0fde267 100644
  }
  
  /* The loaded module image, for a PRX linked outside the RAM window. */
-@@ -118,12 +127,18 @@ static uint32_t g_module_base, g_module_size;
+@@ -118,12 +128,23 @@ static uint32_t g_module_base, g_module_size;
  int psp_mem_map_module(uint32_t base, uint32_t size) {
      free(g_module);
      g_module = (uint8_t *)calloc(1, size ? size : 1);
@@ -1339,11 +1341,36 @@ index 3858105..0fde267 100644
 +static void fast_update(void) {
 +    psp_fast_rd = (!g_rwatch_n && !g_module_size) ? psp_mem.ram : NULL;
 +    psp_fast_wr = (!g_wwatch && !g_wtrace && !g_module_size) ? psp_mem.ram : NULL;
++    /* One compare for the generated code: an offset below the limit is in RAM
++     * for any access of up to 4 bytes (or a 16-aligned quad); 0 sends every
++     * access to the checked path. */
++    psp_fast_rd_lim = psp_fast_rd ? PSP_RAM_SIZE - 3 : 0;
++    psp_fast_wr_lim = psp_fast_wr ? PSP_RAM_SIZE - 3 : 0;
 +}
 +
  static void (*g_vram_hook)(uint32_t off, uint32_t size);
  void psp_mem_set_vram_hook(void (*fn)(uint32_t off, uint32_t size)) { g_vram_hook = fn; }
  
+@@ -144,10 +165,16 @@ void *psp_mem_ptr(uint32_t addr, uint32_t size) {
+         if (off + size > PSP_RAM_SIZE) return NULL;   /* straddles the end */
+         return psp_mem.ram + off;
+     }
+-    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + PSP_VRAM_SIZE) {
+-        uint32_t off = a - PSP_VRAM_BASE;
++    /* VRAM shows up four times in 0x04000000-0x047FFFFF (the PSP's mirrors;
++     * the second and fourth are its views of the depth buffer, which games
++     * read for things like lens-flare visibility): all read the same 2 MB. */
++    if (a >= PSP_VRAM_BASE && a < PSP_VRAM_BASE + 4 * PSP_VRAM_SIZE) {
++        uint32_t off = (a - PSP_VRAM_BASE) & (PSP_VRAM_SIZE - 1);
+         if (off + size > PSP_VRAM_SIZE) return NULL;
+-        if (g_vram_hook) g_vram_hook(off, size ? size : 1);
++        /* The depth views (0x04200000, 0x04600000) skip the hook: depth lives
++         * on the GPU and is never copied back, so syncing with the renderer
++         * would only stall the game (a cutscene read them ~900 times in 30 s). */
++        if (g_vram_hook && !((a - PSP_VRAM_BASE) & PSP_VRAM_SIZE)) g_vram_hook(off, size ? size : 1);
+         return psp_mem.vram + off;
+     }
+     if (a >= PSP_SCRATCH_BASE && a < PSP_SCRATCH_BASE + PSP_SCRATCH_SIZE) {
 diff --git a/src/vfpu.c b/src/vfpu.c
 index ecde5e6..9d04d10 100644
 --- a/src/vfpu.c

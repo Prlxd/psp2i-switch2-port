@@ -5,7 +5,7 @@
 Phantasy Star Portable 2 Infinity running natively on Switch 2 under [kaiHEN](https://github.com/ouncebrew/kaihen).
 Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static recompilation of the game.
 
-**Status: beta (v0.9.4).** Offline play only.
+**Status: beta (v0.9.5).** Offline play only.
 
 ## Features and fixes
 
@@ -13,9 +13,9 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 - Dodge rolls fixed at 60 fps (no jump forward at the start of a roll).
 - Dyla Bravas in Mission: Infinity no longer gets stuck flying out of reach at 60 fps.
 - Screen-distorting effects, such as Svaltus's warp attack, no longer drag the frame rate down.
-- Busy fights with a full party of four hold 60 fps far more often: the recompiled game code runs noticeably faster.
+- **CPU boost:** the Switch 2's CPU runs at 1702 MHz (its fastest offered speed, instead of 998 MHz) while the game runs and goes back when you quit. Together with faster recompiled game code, even the busiest four-player fights hold 60 fps.
 - Fixed crashes when using some items, such as the Moon Atomizer.
-- Up to **4x internal resolution** (drawn at 1920x1088 and fitted to the 1080p screen), with crisp or smooth scaling and optional FXAA.
+- Up to **5x internal resolution** (4x by default, drawn at 1920x1088 and fitted to the 1080p screen), with crisp or smooth scaling and optional FXAA.
 - Anisotropic filtering, mipmaps (no shimmering textures in the distance) and a longer draw distance.
 - **Custom texture packs** (PPSSPP format), loaded at start-up so they never pop in or stutter.
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
@@ -86,13 +86,15 @@ Open the menu with **R3**. Changes are saved to `sdmc:/switch/psp2i/psp2i.ini` a
 |---|---|---|
 | Frame rate | 60 FPS | `60` runs the game at 60 fps. `30` is the PSP's own rate. `120` is **experimental**. |
 | FPS counter | Off | Shows the frame rate in the corner. |
-| Internal resolution | 4x | `4x` is drawn at 1920x1088 and fitted to the 1080p screen, and holds 60 fps. `1x` to `3x` also work. |
+| Internal resolution | 4x | `4x` is drawn at 1920x1088 and fitted to the 1080p screen, and holds 60 fps. `5x` (2400x1360) is sharper but can drop frames when big effects, such as lightning, fill the screen. `1x` to `3x` also work. |
 | Draw distance | Far | Draws distant scenery further away than on the PSP. `Normal` is the PSP's own distance; `Max` brings in every object and can drop below 60 fps. |
 | Fog | Off | The game's distance fog. |
 | Anisotropic | 4x | Sharper textures on floors and walls seen at an angle. |
 | Mipmaps | On | Stops distant textures from shimmering. |
 | Custom textures | Off | Loads texture packs from `sdmc:/switch/psp2i/textures/` (see below). |
 | Scaling | Nearest | How the picture is scaled to the screen: `Nearest` keeps it crisp, `Bilinear` smooths it. FXAA can be added. |
+
+`cpu_boost=off` in `psp2i.ini` keeps the CPU at its normal speed (less battery use, more slowdown in busy fights).
 
 The menu also has volume (master, music, effects), right-stick camera speed and swapping Circle and Cross.
 
@@ -115,8 +117,8 @@ during play.
 ## Known issues
 
 - Entering a new area can cause one short hitch as it loads.
-- The first time Svaltus uses its warp attack in a session, one frame is dropped.
-- The busiest four-player fights can still dip below 60 fps for a frame now and then.
+- Saving the game causes a short pause.
+- At 5x, big see-through effects (lightning, warp attacks) close to the camera can drop frames.
 - Distant scenery, such as rows of trees on far hills, can flicker as the camera moves.
 - The intro movie's sound can be choppy.
 - No online play or ad hoc multiplayer.

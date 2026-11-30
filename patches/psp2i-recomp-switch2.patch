@@ -500,7 +500,7 @@ index 2c49b70..606b411 100644
  
  #endif /* PSP2I_FRAMERATE_H */
 diff --git a/port/host/gl_ge.c b/port/host/gl_ge.c
-index 45e5afc..53e59a4 100644
+index 45e5afc..f35f464 100644
 --- a/port/host/gl_ge.c
 +++ b/port/host/gl_ge.c
 @@ -31,11 +31,15 @@
@@ -1392,7 +1392,7 @@ index 45e5afc..53e59a4 100644
      B.cull = tl->cull;
      B.st = *st;
      memcpy(B.u, tl->u, sizeof B.u);
-@@ -1504,6 +2001,206 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
+@@ -1504,6 +2001,211 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
              g_rt[i].check_frame = (uint64_t)-1;
  }
  
@@ -1410,8 +1410,13 @@ index 45e5afc..53e59a4 100644
 +}
 +static uint64_t g_arb_count, g_arb_refused, g_arb_notready, g_arb_started;
 +static uint64_t g_arb_max_us, g_arbq_max_us;   /* late readbacks: longest wait + copy into VRAM, longest queueing (log) */
++static uint64_t n_stream_async;
 +void gl_ge_readback_census(char *out, size_t cap) {
 +    size_t len = 0; out[0] = 0;
++    if (n_stream_async) {
++        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "%llu screen-warp frames read the screen without waiting; ", (unsigned long long)n_stream_async);
++        n_stream_async = 0;
++    }
 +    if (n_self_fb) {
 +        len += (size_t)snprintf(out + len, len < cap ? cap - len : 0, "%llu screen-warp draws read the screen in place; ", (unsigned long long)n_self_fb);
 +        n_self_fb = 0;
@@ -1599,7 +1604,7 @@ index 45e5afc..53e59a4 100644
  static void gl_cpu_access(uint32_t off, uint32_t size) {
      const uint32_t a0 = off, a1 = off + size > VRAM_SIZE ? VRAM_SIZE : off + size;
      if (a0 >= a1) return;
-@@ -1516,7 +2213,24 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
+@@ -1516,7 +2218,24 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
      if (dirty) {
          for (int i = 0; i < MAX_RT; i++)
              if (g_rt[i].used && g_rt[i].dirty && overlaps(a0, a1, g_rt[i].off, rt_end(&g_rt[i])))
@@ -1625,13 +1630,47 @@ index 45e5afc..53e59a4 100644
          memset(g_pg_dirty + p0, 0, p1 - p0 + 1);
          for (int i = 0; i < MAX_RT; i++) {
              const rt_entry *t = &g_rt[i];
-@@ -1569,10 +2283,16 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
+@@ -1548,7 +2267,13 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
+  * it would have seen without the thread -- and then, if it touches a target's
+  * pages, has the readback done there. The GE's own VRAM reads (textures) are
+  * on that thread already. */
+-static void cpu_access_job(void *p) { const uint32_t *a = (const uint32_t *)p; gl_cpu_access(a[0], a[1]); }
++/* a[0] offset, a[1] size, a[2] the reader's ra: set on the GE thread, so an
++ * access job still queued never sees another access's call site. */
++static void cpu_access_job(void *p) {
++    const uint32_t *a = (const uint32_t *)p;
++    g_access_off = a[0]; g_access_size = a[1]; g_access_ra = a[2];
++    gl_cpu_access(a[0], a[1]);
++}
+ static uint64_t n_cpu_access_calls, n_vram_waits, vram_wait_us;
+ static struct { uint32_t ra; uint64_t n, us; } g_vw[8];
+ 
+@@ -1569,10 +2294,35 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
      }
  }
  static void gl_vram_hook(uint32_t off, uint32_t size) {
 -    if (!psp_ge_threaded() || psp_ge_on_thread()) { gl_cpu_access(off, size); return; }
 -    {   /* how long game accesses to VRAM wait for the GE thread, and from where (perf line) */
-+    if (g_stream_ra && psp_cpu.r[31] == g_stream_ra) g_warp_frame = frame_no();   /* the warp's CPU pass is running */
++    if (g_stream_ra && psp_cpu.r[31] == g_stream_ra) {
++        g_warp_frame = frame_no();   /* the warp's CPU pass is running */
++        /* A known streaming reader is served the copy of a frame before
++         * whatever it does now, so it needs neither the GE thread idle nor
++         * the access done before it reads: hand the refresh (copy the
++         * finished buffer into VRAM, queue the next) to the GE thread once a
++         * frame and read on. It cost ~1 ms of waiting on the busiest frames. */
++        if (g_async_readback && psp_ge_threaded() && !psp_ge_on_thread()) {
++            static uint64_t posted = (uint64_t)-1;
++            static uint32_t pa[3];
++            const uint64_t f = frame_no();
++            if (posted != f) {
++                posted = f;
++                pa[0] = off; pa[1] = size; pa[2] = psp_cpu.r[31];
++                n_stream_async++;
++                psp_ge_call(cpu_access_job, pa, 0);
++            }
++            return;
++        }
++    }
 +    if (!psp_ge_threaded() || psp_ge_on_thread()) { g_access_ra = psp_cpu.r[31]; g_access_off = off; g_access_size = size; gl_cpu_access(off, size); return; }
 +    /* Nothing handed to the GE thread since it was last seen idle: its page
 +     * flags cannot have changed, so no wait. Effects that read VRAM a word at a
@@ -1645,7 +1684,7 @@ index 45e5afc..53e59a4 100644
          const uint64_t dt = psp_sched_now_us() - t0;
          if (dt >= 20) {
              const uint32_t ra = psp_cpu.r[31];
-@@ -1582,6 +2302,7 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
+@@ -1582,13 +2332,14 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
              if (k == 8) { k = 0; for (int j = 1; j < 8; j++) if (g_vw[j].us < g_vw[k].us) k = j; g_vw[k].ra = ra; g_vw[k].n = 0; g_vw[k].us = 0; }
              g_vw[k].ra = ra; g_vw[k].n++; g_vw[k].us += dt;
          }
@@ -1653,15 +1692,15 @@ index 45e5afc..53e59a4 100644
      }
      const uint32_t a1 = off + size > VRAM_SIZE ? VRAM_SIZE : off + size;
      if (off >= a1) return;
-@@ -1589,6 +2310,7 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
+     int hit = 0;
      for (uint32_t p = off >> PG_SHIFT; p <= (a1 - 1) >> PG_SHIFT; p++) hit |= g_pg_dirty[p] | g_pg_armed[p];
      if (!hit) return;
-     uint32_t a[2] = { off, size };
-+    g_access_ra = psp_cpu.r[31]; g_access_off = off; g_access_size = size;
+-    uint32_t a[2] = { off, size };
++    uint32_t a[3] = { off, size, psp_cpu.r[31] };
      n_cpu_access_calls++;
      psp_ge_call(cpu_access_job, a, 1);
  }
-@@ -1637,7 +2359,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1637,7 +2388,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          if (!g_pbo[k]) glGenBuffers(1, &g_pbo[k]);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, g_pbo[k]);
          if (g_pbo_bytes[k] != bytes) { glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ); g_pbo_bytes[k] = bytes; }
@@ -1672,7 +1711,7 @@ index 45e5afc..53e59a4 100644
          glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)0);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
          fence_drop(k);
-@@ -1656,10 +2380,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1656,10 +2409,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          for (int k = 0; k < PRESENT_RING; k++)
              if (g_present_pending[k] == 1 && (best < 0 || g_present_seq[k] > g_present_seq[best])) best = k;
          if (best < 0) break;
@@ -1685,7 +1724,7 @@ index 45e5afc..53e59a4 100644
          const uint8_t *m = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)g_pbo_bytes[best], GL_MAP_READ_BIT);
          if (!m) { glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); break; }
          static uint32_t lut[4][3][256];
-@@ -1785,6 +2511,71 @@ static int blit_ready(void) {
+@@ -1785,6 +2540,71 @@ static int blit_ready(void) {
      return 1;
  }
  
@@ -1757,7 +1796,7 @@ index 45e5afc..53e59a4 100644
  /* The texture bound to unit 0 (tw x th texels), its top-left sx x sy part --
   * a frame fw pixels wide -- into the window, post-processed (postfx.h). */
  static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y, int vw, int vh, int cw, int ch) {
-@@ -1805,7 +2596,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
+@@ -1805,7 +2625,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
      glUniform4f(u_bp0, p0[0], p0[1], p0[2], p0[3]);
      glUniform4f(u_bp1, p1[0], p1[1], p1[2], p1[3]);
      glUniform4f(u_bts, (float)tw, (float)th, 0.0f, 0.0f);
@@ -1766,7 +1805,7 @@ index 45e5afc..53e59a4 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
  }
-@@ -1820,9 +2611,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
+@@ -1820,9 +2640,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
      if (!blit_ready() || (addr & 0x0F000000u) != 0x04000000u) return 0;
      rt_entry *t = rt_find(vram_off(addr), stride, fmt);
      if (!t || !t->dirty || t->w < (uint32_t)w || t->h < (uint32_t)h) return 0;
@@ -1778,7 +1817,7 @@ index 45e5afc..53e59a4 100644
      n_present_direct++;
      return 1;
  }
-@@ -1855,7 +2647,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
+@@ -1855,7 +2676,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
      glUseProgram(g_bprog);
      glUniform4f(u_bscale, 1.0f, 1.0f, 0.0f, 0.0f);
      blit_plain();
@@ -1787,7 +1826,7 @@ index 45e5afc..53e59a4 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
      return 0;
-@@ -1887,7 +2679,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
+@@ -1887,7 +2708,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
  
  /* ---- setup ------------------------------------------------------------------------------------------- */
  
@@ -1812,7 +1851,7 @@ index 45e5afc..53e59a4 100644
  
  static void prog_uniforms(draw_prog *p) {
      p->vp = glGetUniformLocation(p->prog, "vp");
-@@ -1895,12 +2703,15 @@ static void prog_uniforms(draw_prog *p) {
+@@ -1895,12 +2732,15 @@ static void prog_uniforms(draw_prog *p) {
      p->tf = glGetUniformLocation(p->prog, "tf");
      p->at = glGetUniformLocation(p->prog, "at");
      p->misc = glGetUniformLocation(p->prog, "misc");
@@ -1828,7 +1867,7 @@ index 45e5afc..53e59a4 100644
  static void tl_init(void) {
  #ifndef PSP2I_GLES
      if (!p_glTexBuffer || !p_glUniform4fv || !p_glUniform4iv || !p_glDrawElements || !p_glCullFace || !p_glFrontFace) {
-@@ -1909,6 +2720,7 @@ static void tl_init(void) {
+@@ -1909,6 +2749,7 @@ static void tl_init(void) {
      }
      g_tlp.prog = gl_program("ge vertex work", TLVS_SRC, FS_SRC);
      if (!g_tlp.prog) { fprintf(stderr, "gl: the vertex work stays on the CPU\n"); return; }
@@ -1836,7 +1875,7 @@ index 45e5afc..53e59a4 100644
      prog_uniforms(&g_tlp);
      u_tl_u = glGetUniformLocation(g_tlp.prog, "U");
      for (int k = 0; k < 4; k++) {
-@@ -1943,14 +2755,86 @@ static void tl_init(void) {
+@@ -1943,14 +2784,86 @@ static void tl_init(void) {
      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)TLIB_BYTES, NULL, GL_STREAM_DRAW);
      glBindVertexArray(0);
      if (glGetError() != GL_NO_ERROR) { fprintf(stderr, "gl: vertex work setup failed; it stays on the CPU\n"); g_tlp.prog = 0; return; }
@@ -1924,7 +1963,7 @@ index 45e5afc..53e59a4 100644
      g_dp.prog = g_prog;
      prog_uniforms(&g_dp);
      g_xprog = gl_program("transfer", XVS_SRC, XFS_SRC);
-@@ -1972,9 +2856,11 @@ int gl_ge_init(void) {
+@@ -1972,9 +2885,11 @@ int gl_ge_init(void) {
      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)0);
      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)16);
      glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)24);
@@ -1936,7 +1975,7 @@ index 45e5afc..53e59a4 100644
      glGenVertexArrays(1, &g_xvao);                        /* attribute-less draws */
      glBindVertexArray(0);
  
-@@ -1991,6 +2877,7 @@ int gl_ge_init(void) {
+@@ -1991,6 +2906,7 @@ int gl_ge_init(void) {
      g_ok = 1;
      psp_gpu_set_backend(&GL_BACKEND);
      psp_mem_set_vram_hook(gl_vram_hook);
@@ -1944,7 +1983,7 @@ index 45e5afc..53e59a4 100644
      fprintf(stderr, "gl: rendering on the GPU (%s; %s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
      return 0;
  }
-@@ -2002,6 +2889,11 @@ void gl_ge_report(FILE *out) {
+@@ -2002,6 +2918,11 @@ void gl_ge_report(FILE *out) {
              (unsigned long long)n_draws, (unsigned long long)n_tris, (unsigned long long)n_uploads,
              (unsigned long long)n_readbacks, (unsigned long long)n_tex_decodes,
              (unsigned long long)n_rt_tex, (unsigned long long)n_approx);
@@ -1956,7 +1995,7 @@ index 45e5afc..53e59a4 100644
      fprintf(out, "  gl vertex work      %llu draws transformed and lit on the GPU%s\n", (unsigned long long)n_tl_draws,
              g_tlp.prog ? "" : " (unavailable: on the CPU)");
      fprintf(out, "  gl merged draws     %llu merged into the draw before; %llu GL draws for them\n",
-@@ -2019,3 +2911,85 @@ void gl_ge_report(FILE *out) {
+@@ -2019,3 +2940,85 @@ void gl_ge_report(FILE *out) {
      fprintf(out, "  gl present direct   %llu vblanks drawn straight from the render target\n",
              (unsigned long long)n_present_direct);
  }
@@ -2318,7 +2357,7 @@ index 539b81d..3cd6a58 100644
      g_menu.test_ticks = g_test_ticks;
      g_menu.draw_dist = g_draw_dist;
 diff --git a/port/host/menu.c b/port/host/menu.c
-index 14f45b6..f8a1f2d 100644
+index 14f45b6..d6338ae 100644
 --- a/port/host/menu.c
 +++ b/port/host/menu.c
 @@ -22,7 +22,11 @@ void menu_init(menu_state *m, int fps, int show_fps) {
@@ -2339,7 +2378,7 @@ index 14f45b6..f8a1f2d 100644
      case MENU_LOAD_MODELS: m->load_models = !m->load_models; return MFX_LOAD_MODELS;
      case MENU_RENDERER:    m->renderer = (m->renderer + 1) % REN_MENU_CHOICES; return MFX_RENDERER;
 +    case MENU_ISCALE:                           /* 1x..4x, wrapping; applies at the next start */
-+        m->iscale = dir < 0 ? (m->iscale <= 1 ? 4 : m->iscale - 1) : (m->iscale >= 4 ? 1 : m->iscale + 1);
++        m->iscale = dir < 0 ? (m->iscale <= 1 ? 5 : m->iscale - 1) : (m->iscale >= 5 ? 1 : m->iscale + 1);
 +        return MFX_ISCALE;
      case MENU_MASTER_VOL: case MENU_MUSIC_VOL: case MENU_SFX_VOL: {
          int *v = &m->vol[m->sel - MENU_MASTER_VOL];
@@ -2940,7 +2979,7 @@ index 0000000..92ca25e
 +icon_local.jpg
 diff --git a/port/switch2/Makefile b/port/switch2/Makefile
 new file mode 100644
-index 0000000..b3646c5
+index 0000000..1310b0b
 --- /dev/null
 +++ b/port/switch2/Makefile
 @@ -0,0 +1,118 @@
@@ -2959,7 +2998,7 @@ index 0000000..b3646c5
 +AT3       ?= ../atrac_dll/at3_standalone
 +GEN_OBJ   ?=
 +BUILD_NUM ?= 0
-+VERSION   ?= 0.9.4
++VERSION   ?= 0.9.5
 +
 +TARGET    := psp2i
 +APP_TITLE := Phantasy Star Portable 2 Infinity (Switch 2 Port)
@@ -3181,10 +3220,10 @@ index 0000000..9b76bba
 +echo "done: make GEN_OBJ=$OUT/obj ..."
 diff --git a/port/switch2/fastmem.h b/port/switch2/fastmem.h
 new file mode 100644
-index 0000000..f80ebd3
+index 0000000..35d7c33
 --- /dev/null
 +++ b/port/switch2/fastmem.h
-@@ -0,0 +1,333 @@
+@@ -0,0 +1,341 @@
 +/* Switch 2: faster generated code (port/gen), forced in with -include.
 + *
 + * 1. The runtime's globals (psp_cpu, psp_mem, ...) are declared hidden: the
@@ -3226,7 +3265,7 @@ index 0000000..f80ebd3
 +    static inline __attribute__((always_inline)) TYPE NAME(uint32_t a) {            \
 +        uint8_t *r = psp_fast_rd;                                                   \
 +        const uint32_t o = FASTMEM_OFF(a);                                          \
-+        if (__builtin_expect(r != NULL && o <= PSP_RAM_SIZE - sizeof(TYPE), 1)) {   \
++        if (__builtin_expect(o < psp_fast_rd_lim, 1)) {                              \
 +            TYPE v; memcpy(&v, r + o, sizeof v); return v;                          \
 +        }                                                                           \
 +        return SLOW(a);                                                             \
@@ -3235,7 +3274,7 @@ index 0000000..f80ebd3
 +    static inline __attribute__((always_inline)) void NAME(uint32_t a, TYPE v) {    \
 +        uint8_t *r = psp_fast_wr;                                                   \
 +        const uint32_t o = FASTMEM_OFF(a);                                          \
-+        if (__builtin_expect(r != NULL && o <= PSP_RAM_SIZE - sizeof(TYPE), 1)) {   \
++        if (__builtin_expect(o < psp_fast_wr_lim, 1)) {                              \
 +            memcpy(r + o, &v, sizeof v); return;                                    \
 +        }                                                                           \
 +        SLOW(a, v);                                                                 \
@@ -3265,10 +3304,14 @@ index 0000000..f80ebd3
 +#define PSP_LVQ(AD, A, B, C, D) do {                                                \
 +        const uint32_t _qa = (AD); uint8_t *_qr = psp_fast_rd;                      \
 +        const uint32_t _qo = FASTMEM_OFF(_qa);                                      \
-+        if (__builtin_expect(_qr != NULL && _qo <= PSP_RAM_SIZE - 16, 1)) {         \
-+            float _qt[4]; memcpy(_qt, _qr + _qo, 16);                               \
-+            psp_cpu.v[A] = _qt[0]; psp_cpu.v[B] = _qt[1];                           \
-+            psp_cpu.v[C] = _qt[2]; psp_cpu.v[D] = _qt[3];                           \
++        if (__builtin_expect(_qo < psp_fast_rd_lim, 1)) {                           \
++            if ((B) == (A) + 1 && (C) == (A) + 2 && (D) == (A) + 3)                 \
++                memcpy(&psp_cpu.v[A], _qr + _qo, 16);   /* a column: one copy */    \
++            else {                                                                  \
++                float _qt[4]; memcpy(_qt, _qr + _qo, 16);                           \
++                psp_cpu.v[A] = _qt[0]; psp_cpu.v[B] = _qt[1];                       \
++                psp_cpu.v[C] = _qt[2]; psp_cpu.v[D] = _qt[3];                       \
++            }                                                                       \
 +        } else {                                                                    \
 +            psp_cpu.v[A] = (psp_read_f32)(_qa);      psp_cpu.v[B] = (psp_read_f32)(_qa + 4u); \
 +            psp_cpu.v[C] = (psp_read_f32)(_qa + 8u); psp_cpu.v[D] = (psp_read_f32)(_qa + 12u); \
@@ -3276,9 +3319,13 @@ index 0000000..f80ebd3
 +#define PSP_SVQ(AD, A, B, C, D) do {                                                \
 +        const uint32_t _qa = (AD); uint8_t *_qr = psp_fast_wr;                      \
 +        const uint32_t _qo = FASTMEM_OFF(_qa);                                      \
-+        if (__builtin_expect(_qr != NULL && _qo <= PSP_RAM_SIZE - 16, 1)) {         \
-+            const float _qt[4] = { psp_cpu.v[A], psp_cpu.v[B], psp_cpu.v[C], psp_cpu.v[D] }; \
-+            memcpy(_qr + _qo, _qt, 16);                                             \
++        if (__builtin_expect(_qo < psp_fast_wr_lim, 1)) {                           \
++            if ((B) == (A) + 1 && (C) == (A) + 2 && (D) == (A) + 3)                 \
++                memcpy(_qr + _qo, &psp_cpu.v[A], 16);                               \
++            else {                                                                  \
++                const float _qt[4] = { psp_cpu.v[A], psp_cpu.v[B], psp_cpu.v[C], psp_cpu.v[D] }; \
++                memcpy(_qr + _qo, _qt, 16);                                         \
++            }                                                                       \
 +        } else {                                                                    \
 +            (psp_write_f32)(_qa, psp_cpu.v[A]);      (psp_write_f32)(_qa + 4u, psp_cpu.v[B]); \
 +            (psp_write_f32)(_qa + 8u, psp_cpu.v[C]); (psp_write_f32)(_qa + 12u, psp_cpu.v[D]); \
@@ -4064,10 +4111,10 @@ index 0000000..3b4cdb8
 +    main(sys.argv[1], sys.argv[2])
 diff --git a/port/switch2/switch_main.c b/port/switch2/switch_main.c
 new file mode 100644
-index 0000000..e459ffd
+index 0000000..2780a23
 --- /dev/null
 +++ b/port/switch2/switch_main.c
-@@ -0,0 +1,1704 @@
+@@ -0,0 +1,1803 @@
 +/* PSP2i on Switch 2 under kaiHEN: the libnx host (an NRO).
 + *
 + * Modelled on the SDL3 host (host/sdl_main.c), with SDL replaced by libnx and
@@ -4139,7 +4186,7 @@ index 0000000..e459ffd
 +#define PSP2I_SWITCH_BUILD 0
 +#endif
 +#ifndef PSP2I_SWITCH_VERSION
-+#define PSP2I_SWITCH_VERSION "0.9.4"
++#define PSP2I_SWITCH_VERSION "0.9.5"
 +#endif
 +
 +#define BASE "sdmc:/switch/psp2i"     /* the NRO, the ISO, GameData, textures, logs: all in one folder */
@@ -4776,7 +4823,7 @@ index 0000000..e459ffd
 +static int  g_vblank60 = 1;              /* psp2i.ini vblank60=0: the PSP's 59.94 Hz refresh */
 +static int  g_fastpaths = 1;             /* psp2i.ini fastpaths=0: the game's own decompressor, recompiled */
 +static int  g_fast_load = 0;             /* psp2i.ini fast_load=1: framerate.c's loading speed-ups (hung DLC saves) */
-+static int  g_scale = 4;                 /* psp2i.ini scale=1..4: internal resolution */
++static int  g_scale = 4;                 /* psp2i.ini scale=1..5: internal resolution (4 by default) */
 +static float g_rs_speed = 1.0f;
 +static int  g_rs_on = 1;
 +static int  g_vol[VOL_N] = { VOL_STEPS, VOL_STEPS, VOL_STEPS };
@@ -4824,6 +4871,15 @@ index 0000000..e459ffd
 +    postfx_set(&p);
 +}
 +
++/* cpu_boost: the CPU at the fastest rate the system offers (1702 MHz on a
++ * Switch 2, against 998 MHz for games) while the port runs; put back on quit.
++ * The game thread is what limits the busiest fights. */
++static int g_cpu_boost = 1;
++static u32 g_cpu_hz_normal, g_cpu_hz_boost;   /* 0: not changed */
++static ClkrstSession g_cpu_ss;
++static int g_cpu_ss_open;
++static void cpu_boost_check(char *out, size_t cap);
++
 +static void read_ini(int *fps) {
 +    char line[600];
 +    FILE *f = fopen(BASE "/psp2i.ini", "r");
@@ -4843,6 +4899,7 @@ index 0000000..e459ffd
 +        else if (!strncmp(line, "adaptive=", 9)) { framerate_set_adaptive(atoi(line + 9) != 0);
 +                                                    if (!atoi(line + 9)) fprintf(stderr, "framerate: adaptive stepping off (psp2i.ini adaptive=0)\n"); }
 +        else if (!strncmp(line, "fog=", 4)) g_fog = strncmp(line + 4, "off", 3) != 0;
++        else if (!strncmp(line, "cpu_boost=", 10)) g_cpu_boost = !(line[10] == '0' || !strncmp(line + 10, "off", 3));
 +        else if (!strncmp(line, "custom_textures=", 16)) g_custom_tex = !strncmp(line + 16, "on", 2) || line[16] == '1';
 +        else if (!strncmp(line, "mipmaps=", 8)) g_mipmaps = !(line[8] == '0' || !strncmp(line + 8, "off", 3));
 +        else if (!strncmp(line, "aniso=", 6)) { g_aniso = atoi(line + 6); if (g_aniso < 0) g_aniso = 0; if (g_aniso > 4) g_aniso = 4; }
@@ -4865,7 +4922,7 @@ index 0000000..e459ffd
 +                                                     fprintf(stderr, "screen warp: %s (screen_warp=%d)\n", g_screen_warp == 2 ? "read in place" : g_screen_warp ? "drawn with copies" : "left out", g_screen_warp); }
 +        else if (!strncmp(line, "roll_fix=", 9)) { extern int g_roll_fix; g_roll_fix = atoi(line + 9) != 0; if (!g_roll_fix) fprintf(stderr, "roll fix: off (roll_fix=0)\n"); }
 +        else if (!strncmp(line, "output=", 7)) g_output_h = atoi(line + 7) == 720 ? 720 : 1080;
-+        else if (!strncmp(line, "scale=", 6)) { g_scale = atoi(line + 6); if (g_scale < 1) g_scale = 1; if (g_scale > 4) g_scale = 4; }
++        else if (!strncmp(line, "scale=", 6)) { g_scale = atoi(line + 6); if (g_scale < 1) g_scale = 1; if (g_scale > 5) g_scale = 5; }
 +        else if (!strncmp(line, "fogtest=", 8)) gl_ge_set_fog_test(atoi(line + 8));
 +    }
 +    fclose(f);
@@ -4915,7 +4972,7 @@ index 0000000..e459ffd
 +    fprintf(out, "; ---- Display ----\n");
 +    snprintf(kv, sizeof kv, "fps=%d", g_menu.fps);                           ini_kv(out, kv, "frame rate: 30, 60 or 120 (120 is experimental)");
 +    snprintf(kv, sizeof kv, "fps_counter=%s", g_menu.show_fps ? "on" : "off"); ini_kv(out, kv, "frame rate counter on screen: on / off");
-+    snprintf(kv, sizeof kv, "scale=%d", g_menu.iscale);                       ini_kv(out, kv, "internal resolution: 1 to 4 (4 = 1920x1088)");
++    snprintf(kv, sizeof kv, "scale=%d", g_menu.iscale);                       ini_kv(out, kv, "internal resolution: 1 to 5 (4 = 1920x1088, 5 = 2400x1360)");
 +    snprintf(kv, sizeof kv, "screen_filter=%s", g_menu.post.scaling == PF_NEAREST ? "nearest" : g_menu.post.scaling == PF_SHARP_BILINEAR ? "sharp" : "bilinear");
 +                                                                              ini_kv(out, kv, "scaling to the screen: nearest / sharp / bilinear");
 +    fprintf(out, "\n; ---- Graphics ----\n");
@@ -4924,6 +4981,7 @@ index 0000000..e459ffd
 +    snprintf(kv, sizeof kv, "fog=%s", g_menu.fog ? "on" : "off");             ini_kv(out, kv, "distance fog: on / off");
 +    snprintf(kv, sizeof kv, "aniso=%d", g_menu.aniso);                        ini_kv(out, kv, "anisotropic filtering: 0 off, 1 2x, 2 4x, 3 8x, 4 16x");
 +    snprintf(kv, sizeof kv, "mipmaps=%s", g_menu.mipmaps ? "on" : "off");     ini_kv(out, kv, "less shimmer on distant textures: on / off");
++    snprintf(kv, sizeof kv, "cpu_boost=%s", g_cpu_boost ? "on" : "off");      ini_kv(out, kv, "CPU at its 1702 MHz speed while playing (smoother fights): on / off");
 +    snprintf(kv, sizeof kv, "custom_textures=%s", g_menu.custom_tex ? "on" : "off");
 +                                                                              ini_kv(out, kv, "texture packs in switch/psp2i/textures: on / off");
 +    fprintf(out, "\n; ---- Controls ----\n");
@@ -5389,13 +5447,15 @@ index 0000000..e459ffd
 +            psp_hle_time_top(top, sizeof top, 6);
 +            fprintf(stderr, "  firmware calls by time over 30 s (ms; waits include other threads): %s\n", top);
 +        }
++        char cpu[64];
++        cpu_boost_check(cpu, sizeof cpu);
 +        fprintf(stderr, "alive: %llu vblanks, %llu flips (%.1f game fps over 30 s), audio underruns %llu, overflows %llu, "
-+                        "queue %.0f ms, rate %+.2f%%; per vblank: present %.2f ms (swap %.2f ms), everything else %.2f ms\n",
++                        "queue %.0f ms, rate %+.2f%%; per vblank: present %.2f ms (swap %.2f ms), everything else %.2f ms%s\n",
 +                (unsigned long long)g_vblanks, (unsigned long long)flips,
 +                wall ? (double)(flips - last_flips) * 1e9 / (double)wall : 0.0, (unsigned long long)g_underruns,
 +                (unsigned long long)g_overflows, g_queue_avg * 1000.0 / IN_RATE, (g_rate_adj - 1.0) * 100.0,
 +                (double)g_t_present / 1800 / 1e6, (double)g_t_swap / 1800 / 1e6,
-+                wall > g_t_present ? (double)(wall - g_t_present) / 1800 / 1e6 : 0.0);
++                wall > g_t_present ? (double)(wall - g_t_present) / 1800 / 1e6 : 0.0, cpu);
 +        last_flips = flips;
 +        g_t_present = g_t_swap = 0;
 +        g_t_last = t0;
@@ -5604,6 +5664,88 @@ index 0000000..e459ffd
 +    __builtin_unreachable();
 +}
 +
++/* The clocks the port runs at (read only: nothing is changed). Logged so a
++ * slow fight can be told apart from a slow clock, and to see what kaiHEN lets
++ * the port see. */
++static void log_clocks(void) {
++    Result rc = clkrstInitialize();
++    if (R_FAILED(rc)) { fprintf(stderr, "clocks: not readable here (clkrst 0x%x)\n", rc); return; }
++    static const struct { PcvModuleId id; const char *name; } mods[] = {
++        { PcvModuleId_CpuBus, "CPU" }, { PcvModuleId_GPU, "GPU" }, { PcvModuleId_EMC, "memory" } };
++    char line[512]; size_t len = 0; line[0] = 0;
++    for (unsigned i = 0; i < sizeof mods / sizeof mods[0]; i++) {
++        ClkrstSession ss;
++        u32 hz = 0;
++        rc = clkrstOpenSession(&ss, mods[i].id, 3);
++        if (R_SUCCEEDED(rc)) { rc = clkrstGetClockRate(&ss, &hz); }
++        if (R_SUCCEEDED(rc)) {
++            len += (size_t)snprintf(line + len, len < sizeof line ? sizeof line - len : 0, "%s%s %u MHz", len ? ", " : "", mods[i].name, hz / 1000000u);
++            if (mods[i].id == PcvModuleId_CpuBus) {
++                u32 rates[32]; s32 n = 0; PcvClockRatesListType t;
++                if (R_SUCCEEDED(clkrstGetPossibleClockRates(&ss, rates, 32, &t, &n)) && n > 0) {
++                    len += (size_t)snprintf(line + len, len < sizeof line ? sizeof line - len : 0, " (offered:");
++                    for (s32 k = 0; k < n && k < 32; k++)
++                        len += (size_t)snprintf(line + len, len < sizeof line ? sizeof line - len : 0, " %u", rates[k] / 1000000u);
++                    len += (size_t)snprintf(line + len, len < sizeof line ? sizeof line - len : 0, ")");
++                }
++            }
++            clkrstCloseSession(&ss);
++        } else {
++            len += (size_t)snprintf(line + len, len < sizeof line ? sizeof line - len : 0, "%s%s unreadable (0x%x)", len ? ", " : "", mods[i].name, rc);
++        }
++    }
++    clkrstExit();
++    fprintf(stderr, "clocks: %s\n", line);
++}
++
++static u32 cpu_hz_now(void) {
++    u32 hz = 0;
++    if (g_cpu_ss_open) clkrstGetClockRate(&g_cpu_ss, &hz);
++    return hz;
++}
++static void cpu_boost_start(void) {
++    if (!g_cpu_boost) { fprintf(stderr, "cpu boost: off (psp2i.ini cpu_boost=off)\n"); return; }
++    Result rc = clkrstInitialize();
++    if (R_FAILED(rc)) { fprintf(stderr, "cpu boost: not available here (clkrst 0x%x)\n", rc); return; }
++    rc = clkrstOpenSession(&g_cpu_ss, PcvModuleId_CpuBus, 3);
++    if (R_FAILED(rc)) { fprintf(stderr, "cpu boost: not available here (session 0x%x)\n", rc); clkrstExit(); return; }
++    g_cpu_ss_open = 1;
++    u32 rates[32]; s32 n = 0; PcvClockRatesListType t; u32 best = 0;
++    if (R_SUCCEEDED(clkrstGetPossibleClockRates(&g_cpu_ss, rates, 32, &t, &n)))
++        for (s32 k = 0; k < n && k < 32; k++) if (rates[k] > best) best = rates[k];
++    const u32 before = cpu_hz_now();
++    if (!best || best <= before) { fprintf(stderr, "cpu boost: nothing faster offered (%u MHz)\n", before / 1000000u); return; }
++    rc = clkrstSetClockRate(&g_cpu_ss, best);
++    const u32 after = cpu_hz_now();
++    if (R_FAILED(rc) || after < best) {
++        fprintf(stderr, "cpu boost: refused (0x%x), CPU stays at %u MHz\n", rc, after / 1000000u);
++        if (after != before) clkrstSetClockRate(&g_cpu_ss, before);
++        return;
++    }
++    g_cpu_hz_normal = before; g_cpu_hz_boost = best;
++    fprintf(stderr, "cpu boost: CPU %u -> %u MHz while playing (psp2i.ini cpu_boost=off to keep %u)\n",
++            before / 1000000u, after / 1000000u, before / 1000000u);
++}
++/* The system can set the clock back (docking, sleep): put the boost back,
++ * and say so once a time. Called every 30 s with the summary. */
++static void cpu_boost_check(char *out, size_t cap) {
++    out[0] = 0;
++    if (!g_cpu_hz_boost) return;
++    u32 hz = cpu_hz_now();
++    static unsigned reapplied;
++    if (hz && hz < g_cpu_hz_boost) { clkrstSetClockRate(&g_cpu_ss, g_cpu_hz_boost); reapplied++; hz = cpu_hz_now(); }
++    snprintf(out, cap, ", CPU %u MHz%s", hz / 1000000u, reapplied ? " (boost re-applied)" : "");
++}
++static void cpu_boost_stop(void) {
++    if (!g_cpu_ss_open) return;
++    if (g_cpu_hz_boost && g_cpu_hz_normal) {
++        clkrstSetClockRate(&g_cpu_ss, g_cpu_hz_normal);
++        fprintf(stderr, "cpu boost: CPU back to %u MHz\n", cpu_hz_now() / 1000000u);
++    }
++    clkrstCloseSession(&g_cpu_ss); g_cpu_ss_open = 0; g_cpu_hz_boost = 0;
++    clkrstExit();
++}
++
 +int main(int argc, char **argv) {
 +    (void)argc; (void)argv;
 +    mkdir(BASE, 0777);
@@ -5677,6 +5819,9 @@ index 0000000..e459ffd
 +    psp_sched_set_vblank_60(g_vblank60);
 +    fastpaths_set_enabled(g_fastpaths);
 +    fprintf(stderr, "fastpaths: %s\n", g_fastpaths ? "native DEFLATE decoder for the game's sceDeflateDecompress" : "off (fastpaths=0)");
++    log_clocks();
++    cpu_boost_start();
++    atexit(cpu_boost_stop);
 +    fprintf(stderr, "display: %s\n", g_vblank60 ? "60.00 Hz, matching the Switch's screen" : "the PSP's 59.94 Hz (vblank60=0)");
 +    fprintf(stderr, "threads: %s\n", g_preempt ? "a due vblank preempts long-running game threads" : "preemption only at firmware calls (preempt=0)");
 +    fprintf(stderr, "loading: %s\n", g_fast_load ? "fast (speed-ups on)" : "at the PSP's pace (speed-ups off)");
@@ -5758,6 +5903,7 @@ index 0000000..e459ffd
 +    prof_stop();
 +#endif
 +    watchdog_stop();
++    cpu_boost_stop();
 +    fprintf(stderr, "psp2i: the game ended (%d)\n", rc);
 +    { uint64_t c = 0, b = 0; fastpaths_stats(&c, &b); fprintf(stderr, "  fastpaths           %llu decompressions natively, %llu KB\n", (unsigned long long)c, (unsigned long long)(b >> 10)); }
 +    trail("quit.log", "build %d: the game ended (%d) after %llu vblanks", PSP2I_SWITCH_BUILD, rc, (unsigned long long)g_vblanks);
@@ -5774,7 +5920,7 @@ index 0000000..e459ffd
 +}
 diff --git a/port/switch2/tools/difftest.sh b/port/switch2/tools/difftest.sh
 new file mode 100644
-index 0000000..fbc779a
+index 0000000..e553432
 --- /dev/null
 +++ b/port/switch2/tools/difftest.sh
 @@ -0,0 +1,59 @@
@@ -5809,7 +5955,7 @@ index 0000000..fbc779a
 +    for l in nm(f, '--defined-only'):
 +        l = l.split()
 +        if len(l) == 3: defs.add(l[2])
-+mine = set('''psp_cpu psp_fast_rd psp_fast_wr psp_dtab psp_dtab_lo psp_dtab_n psp_preempt_ctr
++mine = set('''psp_cpu psp_fast_rd psp_fast_wr psp_fast_rd_lim psp_fast_wr_lim psp_dtab psp_dtab_lo psp_dtab_n psp_preempt_ctr
 +psp_scc_next psp_read8 psp_read16 psp_read32 psp_read_f32 psp_write8 psp_write16 psp_write32
 +psp_write_f32 psp_preempt_point psp_scc_step'''.split())
 +out = ['#include <stdint.h>', '#include <stddef.h>', 'void harness_out(uint32_t);']
@@ -5839,10 +5985,10 @@ index 0000000..fbc779a
 +echo "part $N: $(wc -l < ro.txt) bodies, $(diff ro.txt rx.txt | grep -c '^<' || true) differ"
 diff --git a/port/switch2/tools/harness.c b/port/switch2/tools/harness.c
 new file mode 100644
-index 0000000..2a4528b
+index 0000000..cf421c5
 --- /dev/null
 +++ b/port/switch2/tools/harness.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,118 @@
 +/* Differential test for xform.py: run every psp_body_* of one part from many
 + * random states and print a hash of everything it did. Built once from the
 + * original part and once from the transformed one; the outputs must match.
@@ -5860,6 +6006,7 @@ index 0000000..2a4528b
 +
 +psp_cpu_state psp_cpu;
 +uint8_t *psp_fast_rd, *psp_fast_wr;
++uint32_t psp_fast_rd_lim, psp_fast_wr_lim;   /* 0: every access through the sparse model */
 +psp_fn_t *psp_dtab; uint32_t psp_dtab_lo, psp_dtab_n;
 +int psp_preempt_ctr;
 +__attribute__((weak)) uint32_t psp_scc_next;
