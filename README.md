@@ -7,19 +7,17 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 
 **Status: beta (v0.9.5).** Offline play only.
 
-## Features and fixes
+## Features
 
 - **60 fps** throughout, from the game's own 30 fps. **120 fps is experimental.**
-- Dodge rolls fixed at 60 fps (no jump forward at the start of a roll).
-- Dyla Bravas in Mission: Infinity no longer gets stuck flying out of reach at 60 fps.
-- Screen-distorting effects, such as Svaltus's warp attack, no longer drag the frame rate down.
-- **CPU boost:** the Switch 2's CPU runs at 1702 MHz (its fastest offered speed, instead of 998 MHz) while the game runs and goes back when you quit. Together with faster recompiled game code, even the busiest four-player fights hold 60 fps.
-- Fixed crashes when using some items, such as the Moon Atomizer.
-- Up to **5x internal resolution** (4x by default, drawn at 1920x1088 and fitted to the 1080p screen), with crisp or smooth scaling and optional FXAA.
-- Anisotropic filtering, mipmaps (no shimmering textures in the distance) and a longer draw distance.
+- Up to **5x internal resolution** (4x by default), with crisp or smooth scaling and optional FXAA.
+- Anisotropic filtering, mipmaps and a longer draw distance.
 - **Custom texture packs** (PPSSPP format), loaded at start-up so they never pop in or stutter.
+- **CPU boost** while playing, so even the busiest fights hold 60 fps (can be turned off).
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
 - An in-game settings menu (R3), saved between sessions.
+
+For what changed in each version, see [Releases](https://github.com/Prlxd/psp2i-switch2-port/releases).
 
 ## You must supply your own game
 
