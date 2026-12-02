@@ -1,3 +1,15 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 8cf1f0a..d371a34 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -58,6 +58,7 @@ add_library(psprecomp STATIC
+     src/hle/net_sock.c
+     src/hle/http.c
+     src/hle/offline.c
++    src/hle/adhoc_solo.c
+ )
+ 
+ target_include_directories(psprecomp PUBLIC
 diff --git a/include/psprecomp/dispatch.h b/include/psprecomp/dispatch.h
 index e65c318..85dea64 100644
 --- a/include/psprecomp/dispatch.h
@@ -80,6 +92,23 @@ index dcd65b5..1edc7de 100644
  float    psp_read_f32(uint32_t addr);
  
  void psp_write8 (uint32_t addr, uint8_t  val);
+diff --git a/include/psprecomp/net.h b/include/psprecomp/net.h
+index 770759d..f705377 100644
+--- a/include/psprecomp/net.h
++++ b/include/psprecomp/net.h
+@@ -29,6 +29,12 @@ int  psp_net_host_info(psp_net_host *out);
+  * PSPRECOMP_NET=off. */
+ void psp_net_set_forced_off(int off);
+ void psp_net_ether_addr(uint8_t mac[6]);
++/* Solo ad hoc (src/hle/adhoc_solo.c): the WLAN switch reads on and the ad hoc
++ * libraries answer as a PSP with nobody in range. Call after psp_hle_init. */
++void psp_net_set_solo(int on);
++void psp_adhoc_solo_enable(void);
++void psp_adhoc_solo_connected(const char *group);
++void psp_net_log_line(const char *fmt, ...);
+ /* Every network event line (resolver lookups, the network dialog), for a log file. */
+ void psp_net_set_log(void (*fn)(const char *line));
+ /* Name redirection for the resolver: fn returns the host name to look up
 diff --git a/include/psprecomp/recomp_rt.h b/include/psprecomp/recomp_rt.h
 index ea82360..fde7e7c 100644
 --- a/include/psprecomp/recomp_rt.h
@@ -216,6 +245,480 @@ index 7e1716e..d31cbc9 100644
      free(g_table);
      g_table = NULL;
      g_cap = g_count = 0;
+diff --git a/src/hle/adhoc_solo.c b/src/hle/adhoc_solo.c
+new file mode 100644
+index 0000000..cb792d2
+--- /dev/null
++++ b/src/hle/adhoc_solo.c
+@@ -0,0 +1,468 @@
++/* psprecomp — solo ad hoc: the ad hoc libraries answered as a PSP with its
++ * WLAN switch on and nobody else in range.
++ *
++ * No packet leaves the machine. The network dialog's ad hoc actions succeed
++ * (net.c calls psp_adhoc_solo_connected), the control library reports the
++ * connection to the game's handlers, the peer list is always empty, sockets
++ * open and accept data that goes nowhere, and receives, accepts and connects
++ * find nothing: a non-blocking call returns "would block" at once, a blocking
++ * one waits out its timeout (or, with none, until its socket is closed) on the
++ * scheduler, so a game thread polling them sleeps instead of spinning.
++ * Matching starts and never sees another player.
++ *
++ * Enabled by psp_adhoc_solo_enable() (after psp_hle_init: its registrations
++ * replace offline.c's). Error codes are the firmware's ad hoc codes. */
++
++#include "psprecomp/hle.h"
++#include "psprecomp/net.h"
++
++#include <stdlib.h>
++#include <string.h>
++
++#define ADHOC_INVALID_SOCKET_ID   0x80410701u
++#define ADHOC_SOCKET_DELETED      0x80410707u
++#define ADHOC_WOULD_BLOCK         0x80410709u
++#define ADHOC_NOT_CONNECTED       0x8041070Bu
++#define ADHOC_INVALID_ARG         0x80410711u
++#define ADHOC_TIMEOUT             0x80410715u
++#define ADHOC_NO_ENTRY            0x80410716u
++#define ADHOC_CONNECTION_REFUSED  0x80410718u
++#define MATCHING_INVALID_ID       0x80410805u
++#define MATCHING_UNKNOWN_TARGET   0x80410807u
++
++enum { EV_CONNECT = 1, EV_DISCONNECT = 2 };
++
++static int g_calls_logged;
++#define CALL_LOG(...) do { if (g_calls_logged < 300) { g_calls_logged++; psp_net_log_line(__VA_ARGS__); } } while (0)
++
++/* ---- the control library (sceNetAdhocctl) ---------------------------------------- */
++
++static int g_ctl_connected;
++static struct { uint32_t func, arg; int used; } g_ctl_h[8];
++
++static void ctl_event(int event) {
++    for (int i = 0; i < 8; i++)
++        if (g_ctl_h[i].used) psp_sched_post_call(g_ctl_h[i].func, (uint32_t)event, 0, g_ctl_h[i].arg, 0, 0);
++}
++
++void psp_adhoc_solo_connected(const char *group) {
++    psp_net_log_line("ad hoc (solo): joined group \"%.8s\" -- no other players", group ? group : "");
++    g_ctl_connected = 1;
++    ctl_event(EV_CONNECT);
++}
++
++static void ctl_init(void)    { psp_ret(0); }
++static void ctl_term(void)    { g_ctl_connected = 0; memset(g_ctl_h, 0, sizeof g_ctl_h); psp_ret(0); }
++static void ctl_add_handler(void) {
++    for (int i = 0; i < 8; i++)
++        if (!g_ctl_h[i].used) {
++            g_ctl_h[i].used = 1; g_ctl_h[i].func = psp_arg(0); g_ctl_h[i].arg = psp_arg(1);
++            psp_ret((uint32_t)i);
++            return;
++        }
++    psp_ret(ADHOC_INVALID_ARG);
++}
++static void ctl_del_handler(void) {
++    const uint32_t id = psp_arg(0);
++    if (id < 8) g_ctl_h[id].used = 0;
++    psp_ret(0);
++}
++static void ctl_disconnect(void) {
++    if (g_ctl_connected) {
++        g_ctl_connected = 0;
++        psp_net_log_line("ad hoc (solo): left the group");
++        ctl_event(EV_DISCONNECT);
++    }
++    psp_ret(0);
++}
++/* sceNetAdhocctlGetPeerList(int *buflen, buf): nobody. */
++static void ctl_peer_list(void) {
++    if (psp_arg(0)) psp_write32(psp_arg(0), 0);
++    psp_ret(0);
++}
++static void ctl_peer_info(void) { CALL_LOG("ad hoc (solo): GetPeerInfo -- nobody"); psp_ret(ADHOC_NO_ENTRY); }
++
++/* ---- sockets (sceNetAdhoc PDP / PTP) ------------------------------------------------- *
++ *
++ * Loopback, as the PSP's own stack does it: a socket addressed to this PSP's
++ * MAC reaches this PSP's sockets (the party host is also a client of its own
++ * game: it connects a PTP socket to its own listener and sends datagrams to
++ * itself). Anything addressed to another MAC finds nobody. */
++
++#define ADHOC_NOT_ENOUGH_SPACE    0x80410705u
++#define ADHOC_DISCONNECTED        0x8041070Cu
++#define ADHOC_PORT_IN_USE         0x8041070Au
++
++#define MAX_SOCK 32
++#define RX_CAP   (256 * 1024)
++enum { S_FREE = 0, S_PDP, S_PTP_OPEN, S_PTP_LISTEN };
++enum { PTP_CLOSED = 0, PTP_LISTEN = 1, PTP_SYN_SENT = 2, PTP_ESTABLISHED = 4 };
++
++typedef struct {
++    int kind, state;
++    uint16_t port, pport;          /* local port, peer port */
++    uint8_t pmac[6];               /* peer (PTP: connect target) */
++    int peer;                      /* PTP: the connected socket, 0 none, -1 gone */
++    int backlog[8], nback;         /* listener: accepted-to-be sockets */
++    uint8_t *rx; uint32_t rx_len;  /* PTP: byte stream; PDP: [u16 port][u32 len][data]... */
++} sock_t;
++static sock_t g_sock[MAX_SOCK];
++static uint8_t g_mac[6];
++static uint16_t g_eph = 0x8000;
++
++
++static void my_mac(void) { psp_net_ether_addr(g_mac); }
++static int is_me(const uint8_t m[6]) { return !memcmp(m, g_mac, 6); }
++static void read_mac(uint32_t p, uint8_t m[6]) { if (p) psp_mem_read_block(m, p, 6); else memset(m, 0, 6); }
++
++static int sock_new(int kind, uint16_t port) {
++    for (int i = 1; i < MAX_SOCK; i++)
++        if (g_sock[i].kind == S_FREE) {
++            free(g_sock[i].rx);
++            memset(&g_sock[i], 0, sizeof g_sock[i]);
++            g_sock[i].kind = kind;
++            g_sock[i].port = port ? port : g_eph++;
++            return i;
++        }
++    return -1;
++}
++static int sock_ok(uint32_t id, int kind) {
++    return id > 0 && id < MAX_SOCK && g_sock[id].kind != S_FREE && (kind < 0 || g_sock[id].kind == kind);
++}
++static void sock_free(int id) {
++    sock_t *s = &g_sock[id];
++    if (s->kind == S_PTP_OPEN && s->peer > 0 && g_sock[s->peer].peer == id) g_sock[s->peer].peer = -1;
++    free(s->rx);
++    memset(s, 0, sizeof *s);
++}
++static int rx_push(sock_t *s, const void *d, uint32_t n) {
++    if (s->rx_len + n > RX_CAP) return 0;
++    uint8_t *b = realloc(s->rx, s->rx_len + n);
++    if (!b) return 0;
++    s->rx = b; memcpy(b + s->rx_len, d, n); s->rx_len += n;
++    return 1;
++}
++static void rx_drop(sock_t *s, uint32_t n) {
++    memmove(s->rx, s->rx + n, s->rx_len - n);
++    s->rx_len -= n;
++}
++
++/* Wait (blocking calls) until ready(id) or the timeout (microseconds, 0 = none).
++ * Returns 0 when ready, else the error. Short slices: a loopback reply comes
++ * from another game thread within a frame. */
++static uint32_t wait_for(uint32_t id, int (*ready)(int), uint32_t timeout, int nonblock, uint32_t on_timeout) {
++    if (ready((int)id)) return 0;
++    if (nonblock) return ADHOC_WOULD_BLOCK;
++    if (!psp_sched_active()) return on_timeout;
++    const uint64_t end = timeout ? psp_sched_now_us() + timeout : 0;
++    for (;;) {
++        uint64_t step = psp_sched_now_us() + 1000;
++        if (end && step > end) step = end;
++        psp_sched_sleep_until(step);
++        if (g_sock[id].kind == S_FREE) return ADHOC_SOCKET_DELETED;
++        if (ready((int)id)) return 0;
++        if (end && psp_sched_now_us() >= end) return on_timeout;
++    }
++}
++static int has_rx(int id)      { return g_sock[id].rx_len > 0 || g_sock[id].peer < 0; }
++static int has_backlog(int id) { return g_sock[id].nback > 0; }
++static int is_connected(int id){ return g_sock[id].state == PTP_ESTABLISHED; }
++
++static void adhoc_init(void) { my_mac(); psp_ret(0); }
++static void adhoc_term(void) { for (int i = 1; i < MAX_SOCK; i++) if (g_sock[i].kind) sock_free(i); psp_ret(0); }
++
++/* sceNetAdhocPdpCreate(mac, port, bufsize, flag) */
++static void pdp_create(void) {
++    my_mac();
++    const uint16_t port = (uint16_t)psp_arg(1);
++    for (int i = 1; i < MAX_SOCK; i++)
++        if (port && g_sock[i].kind == S_PDP && g_sock[i].port == port) { psp_ret(ADHOC_PORT_IN_USE); return; }
++    const int id = sock_new(S_PDP, port);
++    CALL_LOG("ad hoc (solo): PdpCreate port %u -> %d", port, id);
++    psp_ret(id < 0 ? ADHOC_INVALID_ARG : (uint32_t)id);
++}
++/* sceNetAdhocPdpSend(id, mac, port, data, len, timeout, nonblock) */
++static void pdp_send(void) {
++    const uint32_t id = psp_arg(0), len = psp_arg(4);
++    if (!sock_ok(id, S_PDP)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    uint8_t dst[6];
++    read_mac(psp_arg(1), dst);
++    const uint16_t port = (uint16_t)psp_arg(2);
++    if (is_me(dst) && len <= 65536)
++        for (int i = 1; i < MAX_SOCK; i++)
++            if (g_sock[i].kind == S_PDP && g_sock[i].port == port) {
++                uint8_t hdr[6];
++                memcpy(hdr, &g_sock[id].port, 2); memcpy(hdr + 2, &len, 4);
++                uint8_t *tmp = malloc(len + 6);
++                if (tmp) {
++                    memcpy(tmp, hdr, 6);
++                    if (len) psp_mem_read_block(tmp + 6, psp_arg(3), len);
++                    rx_push(&g_sock[i], tmp, len + 6);
++                    free(tmp);
++                }
++                break;
++            }
++    psp_ret(len);
++}
++/* sceNetAdhocPdpRecv(id, mac*, port*, data, len*, timeout, nonblock) */
++static int pdp_ready(int id) { return g_sock[id].rx_len > 0; }
++static void pdp_recv(void) {
++    const uint32_t id = psp_arg(0);
++    if (!sock_ok(id, S_PDP)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    const uint32_t r = wait_for(id, pdp_ready, psp_arg(5), psp_arg(6) != 0, ADHOC_TIMEOUT);
++    if (r) { psp_ret(r); return; }
++    sock_t *s = &g_sock[id];
++    uint16_t sport; uint32_t n;
++    memcpy(&sport, s->rx, 2); memcpy(&n, s->rx + 2, 4);
++    const uint32_t lenp = psp_arg(4);
++    const uint32_t cap = lenp ? psp_read32(lenp) : 0;
++    if (n > cap) { if (lenp) psp_write32(lenp, n); psp_ret(ADHOC_NOT_ENOUGH_SPACE); return; }
++    if (psp_arg(1)) psp_mem_write_block(psp_arg(1), g_mac, 6);
++    if (psp_arg(2)) { uint8_t p[2]; memcpy(p, &sport, 2); psp_mem_write_block(psp_arg(2), p, 2); }
++    if (n && psp_arg(3)) psp_mem_write_block(psp_arg(3), s->rx + 6, n);
++    if (lenp) psp_write32(lenp, n);
++    rx_drop(s, n + 6);
++    psp_ret(0);
++}
++static void pdp_delete(void) {
++    const uint32_t id = psp_arg(0);
++    if (sock_ok(id, S_PDP)) sock_free((int)id);
++    psp_ret(0);
++}
++
++/* sceNetAdhocGetPdpStat / GetPtpStat(int *size, buf) */
++static void sock_stat(int ptp) {
++    const uint32_t size_ptr = psp_arg(0), buf = psp_arg(1);
++    const uint32_t rec = ptp ? 36 : 20;
++    int n = 0;
++    for (int i = 1; i < MAX_SOCK; i++)
++        if (g_sock[i].kind != S_FREE && (g_sock[i].kind == S_PDP) == !ptp) n++;
++    if (!size_ptr) { psp_ret(ADHOC_INVALID_ARG); return; }
++    if (!buf) { psp_write32(size_ptr, (uint32_t)n * rec); psp_ret(0); return; }
++    uint32_t cap = psp_read32(size_ptr) / rec;
++    if (cap > (uint32_t)n) cap = (uint32_t)n;
++    uint32_t w = 0;
++    for (int i = 1; i < MAX_SOCK && w < cap; i++) {
++        sock_t *s = &g_sock[i];
++        if (s->kind == S_FREE || (s->kind == S_PDP) == !ptp) continue;
++        uint8_t r[36];
++        memset(r, 0, sizeof r);
++        const uint32_t at = buf + w * rec;
++        const uint32_t next = w + 1 < cap ? at + rec : 0;
++        const uint32_t idv = (uint32_t)i;
++        memcpy(r, &next, 4);
++        memcpy(r + 4, &idv, 4);
++        memcpy(r + 8, g_mac, 6);
++        if (ptp) {
++            memcpy(r + 14, s->pmac, 6);
++            memcpy(r + 20, &s->port, 2);
++            memcpy(r + 22, &s->pport, 2);
++            memcpy(r + 28, &s->rx_len, 4);
++            const uint32_t st = (uint32_t)s->state;
++            memcpy(r + 32, &st, 4);
++        } else {
++            memcpy(r + 14, &s->port, 2);
++            memcpy(r + 16, &s->rx_len, 4);
++        }
++        psp_mem_write_block(at, r, rec);
++        w++;
++    }
++    psp_write32(size_ptr, w * rec);
++    psp_ret(0);
++}
++static void pdp_stat(void) { sock_stat(0); }
++static void ptp_stat(void) { sock_stat(1); }
++
++/* A connect to this PSP: pair the socket with a new one queued on the
++ * listener at its target port. 1 = done, 0 = no listener (yet). */
++static int ptp_try_connect(int id) {
++    sock_t *c = &g_sock[id];
++    if (!is_me(c->pmac)) return 0;
++    for (int l = 1; l < MAX_SOCK; l++) {
++        sock_t *L = &g_sock[l];
++        if (L->kind != S_PTP_LISTEN || L->port != c->pport || L->nback >= 8) continue;
++        const int sid = sock_new(S_PTP_OPEN, L->port);
++        if (sid < 0) return 0;
++        sock_t *s = &g_sock[sid];
++        memcpy(s->pmac, g_mac, 6);
++        s->pport = c->port;
++        s->peer = id; s->state = PTP_ESTABLISHED;
++        c->peer = sid; c->state = PTP_ESTABLISHED;
++        L->backlog[L->nback++] = sid;
++        CALL_LOG("ad hoc (solo): PTP %d connected to itself, port %u (server side %d)", id, L->port, sid);
++        return 1;
++    }
++    return 0;
++}
++
++/* sceNetAdhocPtpOpen(srcmac, srcport, dstmac, dstport, bufsize, delay, count, flag) */
++static void ptp_open(void) {
++    my_mac();
++    const int id = sock_new(S_PTP_OPEN, (uint16_t)psp_arg(1));
++    if (id < 0) { psp_ret(ADHOC_INVALID_ARG); return; }
++    read_mac(psp_arg(2), g_sock[id].pmac);
++    g_sock[id].pport = (uint16_t)psp_arg(3);
++    const uint8_t *m = g_sock[id].pmac;
++    CALL_LOG("ad hoc (solo): PtpOpen port %u -> %02x:%02x:%02x:%02x:%02x:%02x port %u (%s) -> %d", g_sock[id].port,
++             m[0], m[1], m[2], m[3], m[4], m[5], g_sock[id].pport, is_me(m) ? "this player" : "another player", id);
++    psp_ret((uint32_t)id);
++}
++/* sceNetAdhocPtpListen(srcmac, srcport, bufsize, delay, count, queue, flag) */
++static void ptp_listen(void) {
++    my_mac();
++    const uint16_t port = (uint16_t)psp_arg(1);
++    const int id = sock_new(S_PTP_LISTEN, port);
++    if (id < 0) { psp_ret(ADHOC_INVALID_ARG); return; }
++    g_sock[id].state = PTP_LISTEN;
++    CALL_LOG("ad hoc (solo): PtpListen port %u -> %d", port, id);
++    for (int i = 1; i < MAX_SOCK; i++)                      /* connects made before the listen */
++        if (g_sock[i].kind == S_PTP_OPEN && g_sock[i].state == PTP_SYN_SENT && g_sock[i].pport == port) ptp_try_connect(i);
++    psp_ret((uint32_t)id);
++}
++/* sceNetAdhocPtpAccept(id, mac*, port*, timeout, nonblock) */
++static void ptp_accept(void) {
++    const uint32_t id = psp_arg(0);
++    if (!sock_ok(id, S_PTP_LISTEN)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    const uint32_t r = wait_for(id, has_backlog, psp_arg(3), psp_arg(4) != 0, ADHOC_TIMEOUT);
++    if (r) { psp_ret(r); return; }
++    sock_t *L = &g_sock[id];
++    const int sid = L->backlog[0];
++    memmove(L->backlog, L->backlog + 1, (size_t)(--L->nback) * sizeof(int));
++    if (psp_arg(1)) psp_mem_write_block(psp_arg(1), g_mac, 6);
++    if (psp_arg(2)) { uint8_t p[2]; memcpy(p, &g_sock[sid].pport, 2); psp_mem_write_block(psp_arg(2), p, 2); }
++    CALL_LOG("ad hoc (solo): PtpAccept %u -> %d", id, sid);
++    psp_ret((uint32_t)sid);
++}
++/* sceNetAdhocPtpConnect(id, timeout, nonblock) */
++static void ptp_connect(void) {
++    const uint32_t id = psp_arg(0);
++    if (!sock_ok(id, S_PTP_OPEN)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    sock_t *c = &g_sock[id];
++    if (c->state == PTP_ESTABLISHED) { psp_ret(0); return; }
++    if (!is_me(c->pmac)) {
++        CALL_LOG("ad hoc (solo): PtpConnect %u to another player -- nobody there", id);
++        uint32_t t = psp_arg(1);
++        if (!t || t > 2000000) t = 2000000;
++        const uint32_t r = wait_for(id, is_connected, t, psp_arg(2) != 0, ADHOC_CONNECTION_REFUSED);
++        psp_ret(r == ADHOC_WOULD_BLOCK ? ADHOC_WOULD_BLOCK : ADHOC_CONNECTION_REFUSED);
++        return;
++    }
++    c->state = PTP_SYN_SENT;
++    if (ptp_try_connect((int)id)) { psp_ret(0); return; }
++    psp_ret(wait_for(id, is_connected, psp_arg(1), psp_arg(2) != 0, ADHOC_TIMEOUT));
++}
++/* sceNetAdhocPtpSend(id, data, size*, timeout, nonblock) */
++static void ptp_send(void) {
++    const uint32_t id = psp_arg(0), sizep = psp_arg(2);
++    if (!sock_ok(id, S_PTP_OPEN)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    sock_t *s = &g_sock[id];
++    if (s->state != PTP_ESTABLISHED) { psp_ret(ADHOC_NOT_CONNECTED); return; }
++    if (s->peer <= 0) { psp_ret(ADHOC_DISCONNECTED); return; }
++    const uint32_t n = sizep ? psp_read32(sizep) : 0;
++    if (n) {
++        uint8_t *tmp = malloc(n);
++        if (!tmp) { psp_ret(ADHOC_WOULD_BLOCK); return; }
++        psp_mem_read_block(tmp, psp_arg(1), n);
++        const int ok = rx_push(&g_sock[s->peer], tmp, n);
++        free(tmp);
++        if (!ok) { psp_ret(ADHOC_WOULD_BLOCK); return; }
++    }
++    psp_ret(0);
++}
++/* sceNetAdhocPtpRecv(id, data, size*, timeout, nonblock) */
++static void ptp_recv(void) {
++    const uint32_t id = psp_arg(0), sizep = psp_arg(2);
++    if (!sock_ok(id, S_PTP_OPEN)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    if (g_sock[id].state != PTP_ESTABLISHED) { psp_ret(ADHOC_NOT_CONNECTED); return; }
++    const uint32_t r = wait_for(id, has_rx, psp_arg(3), psp_arg(4) != 0, ADHOC_TIMEOUT);
++    if (r) { psp_ret(r); return; }
++    sock_t *s = &g_sock[id];
++    if (!s->rx_len) { psp_ret(ADHOC_DISCONNECTED); return; }
++    uint32_t n = sizep ? psp_read32(sizep) : 0;
++    if (n > s->rx_len) n = s->rx_len;
++    if (n) psp_mem_write_block(psp_arg(1), s->rx, n);
++    if (sizep) psp_write32(sizep, n);
++    rx_drop(s, n);
++    psp_ret(0);
++}
++static void ptp_flush(void) {
++    const uint32_t id = psp_arg(0);
++    if (!sock_ok(id, S_PTP_OPEN)) { psp_ret(ADHOC_INVALID_SOCKET_ID); return; }
++    psp_ret(g_sock[id].state == PTP_ESTABLISHED ? (g_sock[id].peer > 0 ? 0 : ADHOC_DISCONNECTED) : ADHOC_NOT_CONNECTED);
++}
++static void ptp_close(void) {
++    const uint32_t id = psp_arg(0);
++    if (sock_ok(id, -1) && g_sock[id].kind != S_PDP) { CALL_LOG("ad hoc (solo): PtpClose %u", id); sock_free((int)id); }
++    psp_ret(0);
++}
++static void socket_alert(void) { psp_ret(0); }
++
++/* ---- matching (sceNetAdhocMatching) ------------------------------------------------- */
++
++#define MAX_MATCH 8
++static int g_match[MAX_MATCH];          /* 0 free, 1 created, 2 running */
++
++static void m_init(void) { psp_ret(0); }
++static void m_term(void) { memset(g_match, 0, sizeof g_match); psp_ret(0); }
++/* Create(mode, maxpeers, port, bufsize, hello, ping, initcount, msgdelay, callback) */
++static void m_create(void) {
++    for (int i = 1; i < MAX_MATCH; i++)
++        if (!g_match[i]) {
++            g_match[i] = 1;
++            psp_net_log_line("ad hoc (solo): matching %d created (mode %u, up to %u players)", i, psp_arg(0), psp_arg(1));
++            psp_ret((uint32_t)i);
++            return;
++        }
++    psp_ret(MATCHING_INVALID_ID);
++}
++static int m_ok(uint32_t id) { return id > 0 && id < MAX_MATCH && g_match[id]; }
++static void m_start(void)  { const uint32_t id = psp_arg(0); if (m_ok(id)) g_match[id] = 2; psp_ret(m_ok(id) ? 0 : MATCHING_INVALID_ID); }
++static void m_stop(void)   { const uint32_t id = psp_arg(0); if (m_ok(id)) g_match[id] = 1; psp_ret(0); }
++static void m_delete(void) { const uint32_t id = psp_arg(0); if (m_ok(id)) g_match[id] = 0; psp_ret(0); }
++static void m_hello(void)  { psp_ret(m_ok(psp_arg(0)) ? 0 : MATCHING_INVALID_ID); }
++static void m_no_target(void) { CALL_LOG("ad hoc (solo): matching call on %u with no other player", psp_arg(0)); psp_ret(m_ok(psp_arg(0)) ? MATCHING_UNKNOWN_TARGET : MATCHING_INVALID_ID); }
++
++/* ---- registration ------------------------------------------------------------------- */
++
++void psp_adhoc_solo_enable(void) {
++    psp_hle_register(0xE26F226E, "sceNetAdhocctl", "sceNetAdhocctlInit",        ctl_init);
++    psp_hle_register(0x9D689E13, "sceNetAdhocctl", "sceNetAdhocctlTerm",        ctl_term);
++    psp_hle_register(0x20B317A0, "sceNetAdhocctl", "sceNetAdhocctlAddHandler",  ctl_add_handler);
++    psp_hle_register(0x6402490B, "sceNetAdhocctl", "sceNetAdhocctlDelHandler",  ctl_del_handler);
++    psp_hle_register(0x34401D65, "sceNetAdhocctl", "sceNetAdhocctlDisconnect",  ctl_disconnect);
++    psp_hle_register(0xE162CB14, "sceNetAdhocctl", "sceNetAdhocctlGetPeerList", ctl_peer_list);
++    psp_hle_register(0x8DB83FDC, "sceNetAdhocctl", "sceNetAdhocctlGetPeerInfo", ctl_peer_info);
++
++    psp_hle_register(0xE1D621D7, "sceNetAdhoc", "sceNetAdhocInit",        adhoc_init);
++    psp_hle_register(0xA62C6F57, "sceNetAdhoc", "sceNetAdhocTerm",        adhoc_term);
++    psp_hle_register(0x6F92741B, "sceNetAdhoc", "sceNetAdhocPdpCreate",   pdp_create);
++    psp_hle_register(0xABED3790, "sceNetAdhoc", "sceNetAdhocPdpSend",     pdp_send);
++    psp_hle_register(0xDFE53E03, "sceNetAdhoc", "sceNetAdhocPdpRecv",     pdp_recv);
++    psp_hle_register(0x7F27BB5E, "sceNetAdhoc", "sceNetAdhocPdpDelete",   pdp_delete);
++    psp_hle_register(0xC7C1FC57, "sceNetAdhoc", "sceNetAdhocGetPdpStat",  pdp_stat);
++    psp_hle_register(0x877F6D66, "sceNetAdhoc", "sceNetAdhocPtpOpen",     ptp_open);
++    psp_hle_register(0xE08BDAC1, "sceNetAdhoc", "sceNetAdhocPtpListen",   ptp_listen);
++    psp_hle_register(0x9DF81198, "sceNetAdhoc", "sceNetAdhocPtpAccept",   ptp_accept);
++    psp_hle_register(0xFC6FC07B, "sceNetAdhoc", "sceNetAdhocPtpConnect",  ptp_connect);
++    psp_hle_register(0x4DA4C788, "sceNetAdhoc", "sceNetAdhocPtpSend",     ptp_send);
++    psp_hle_register(0x8BEA2B3E, "sceNetAdhoc", "sceNetAdhocPtpRecv",     ptp_recv);
++    psp_hle_register(0x9AC2EEAC, "sceNetAdhoc", "sceNetAdhocPtpFlush",    ptp_flush);
++    psp_hle_register(0x157E6225, "sceNetAdhoc", "sceNetAdhocPtpClose",    ptp_close);
++    psp_hle_register(0xB9685118, "sceNetAdhoc", "sceNetAdhocGetPtpStat",  ptp_stat);
++    psp_hle_register(0x73BFD52D, "sceNetAdhoc", "sceNetAdhocSetSocketAlert", socket_alert);
++
++    psp_hle_register(0x2A2A1E07, "sceNetAdhocMatching", "sceNetAdhocMatchingInit",         m_init);
++    psp_hle_register(0x7945ECDA, "sceNetAdhocMatching", "sceNetAdhocMatchingTerm",         m_term);
++    psp_hle_register(0xCA5EDA6F, "sceNetAdhocMatching", "sceNetAdhocMatchingCreate",       m_create);
++    psp_hle_register(0x93EF3843, "sceNetAdhocMatching", "sceNetAdhocMatchingStart",        m_start);
++    psp_hle_register(0x32B156B3, "sceNetAdhocMatching", "sceNetAdhocMatchingStop",         m_stop);
++    psp_hle_register(0xF16EAF4F, "sceNetAdhocMatching", "sceNetAdhocMatchingDelete",       m_delete);
++    psp_hle_register(0xB58E61B7, "sceNetAdhocMatching", "sceNetAdhocMatchingSetHelloOpt",  m_hello);
++    psp_hle_register(0x5E3D4B79, "sceNetAdhocMatching", "sceNetAdhocMatchingSelectTarget", m_no_target);
++    psp_hle_register(0xEA3C6108, "sceNetAdhocMatching", "sceNetAdhocMatchingCancelTarget", m_no_target);
++    psp_hle_register(0x8F58BEDF, "sceNetAdhocMatching", "sceNetAdhocMatchingCancelTargetWithOpt", m_no_target);
++    psp_hle_register(0xF79472D7, "sceNetAdhocMatching", "sceNetAdhocMatchingSendData",     m_no_target);
++    psp_hle_register(0xEC19337D, "sceNetAdhocMatching", "sceNetAdhocMatchingAbortSendData", m_no_target);
++
++    psp_net_set_solo(1);
++}
 diff --git a/src/hle/ge.c b/src/hle/ge.c
 index 3236fc8..86ee67c 100644
 --- a/src/hle/ge.c
@@ -366,7 +869,7 @@ index 3236fc8..86ee67c 100644
 +    g_threaded = 0;
 +}
 diff --git a/src/hle/gpu.c b/src/hle/gpu.c
-index 454c7d5..5b2a0f0 100644
+index 454c7d5..b19a7b8 100644
 --- a/src/hle/gpu.c
 +++ b/src/hle/gpu.c
 @@ -61,6 +61,7 @@ static float    g_bone[8 * 12];
@@ -548,7 +1051,69 @@ index 454c7d5..5b2a0f0 100644
  }
  
  /* One triangle, to the software rasterizer or the hardware list. Flat shading
-@@ -1276,13 +1368,30 @@ static FILE *g_dump_file;
+@@ -1232,33 +1324,44 @@ static int culled(const vtx *a, const vtx *b, const vtx *c) {
+     return culled_area((b->x - a->x) * (c->y - a->y) - (b->y - a->y) * (c->x - a->x));
+ }
+ 
++/* The near plane. With clipping on (as PSP2i draws), the GE clips triangles
++ * to the near plane, z = -w in its clip space (OpenGL style, -1..1), and
++ * clamps depth; it never draws what is between the camera and that plane
++ * (ppsspp.org "The GE vertex transform pipeline"). PSP2i's near plane is a
++ * few units out: clipping only at w = 0 drew pieces of the arena right in
++ * front of the camera as huge flat wedges (Giel Zohg). Two planes, one after
++ * the other: z + w >= 0, then w >= W_EPS for the perspective divide. */
++static float plane_d(const pvtx *p, int k) { return k == 0 ? p->clip[2] + p->clip[3] : p->clip[3] - W_EPS; }
++
++static int clip_poly(const pvtx *in, int n, pvtx *out, int k) {
++    int m = 0;
++    for (int i = 0; i < n; i++) {
++        const pvtx *p = &in[i], *q = &in[(i + 1) % n];
++        const float dp = plane_d(p, k), dq = plane_d(q, k);
++        if (dp >= 0.0f) out[m++] = *p;
++        if ((dp >= 0.0f) != (dq >= 0.0f)) lerp_clip(p, q, dp / (dp - dq), &out[m++]);
++    }
++    return m;
++}
++
+ static void emit_tri(const pvtx *a, const pvtx *b, const pvtx *c) {
+     if (!g_through) {
+-        int in = (a->clip[3] > W_EPS) + (b->clip[3] > W_EPS) + (c->clip[3] > W_EPS);
+-        if (in == 0) { if (tl_k == 0) g_clipped++; return; }
++        const int in = (plane_d(a, 0) >= 0.0f && plane_d(a, 1) >= 0.0f) + (plane_d(b, 0) >= 0.0f && plane_d(b, 1) >= 0.0f) +
++                       (plane_d(c, 0) >= 0.0f && plane_d(c, 1) >= 0.0f);
+         if (in < 3) {
+-            /* Sutherland-Hodgman against the single plane w = EPS. */
+-            const pvtx *v[3] = { a, b, c };
+-            pvtx out[4];
+-            int n = 0;
+-            for (int i = 0; i < 3; i++) {
+-                const pvtx *p = v[i], *q = v[(i + 1) % 3];
+-                int pin = p->clip[3] > W_EPS, qin = q->clip[3] > W_EPS;
+-                if (pin) out[n++] = *p;
+-                if (pin != qin) {
+-                    float t = (W_EPS - p->clip[3]) / (q->clip[3] - p->clip[3]);
+-                    lerp_clip(p, q, t, &out[n++]);
+-                }
+-            }
++            pvtx p0[3] = { *a, *b, *c }, p1[4], p2[5];
++            int n = clip_poly(p0, 3, p1, 0);
++            n = n >= 3 ? clip_poly(p1, n, p2, 1) : 0;
+             if (tl_k == 0) g_clipped++;
++            if (n < 3) return;
+             /* The clipped polygon is planar and convex: one winding for all. */
+             float area2 = 0.0f;                    /* shoelace: twice the signed area */
+             for (int i = 0; i < n; i++) {
+-                const vtx *p = &out[i].s, *q = &out[(i + 1) % n].s;
++                const vtx *p = &p2[i].s, *q = &p2[(i + 1) % n].s;
+                 area2 += p->x * q->y - q->x * p->y;
+             }
+             if (culled_area(area2)) return;
+-            for (int i = 1; i + 1 < n; i++) tri_out(&out[0].s, &out[i].s, &out[i + 1].s);
++            for (int i = 1; i + 1 < n; i++) tri_out(&p2[0].s, &p2[i].s, &p2[i + 1].s);
+             return;
+         }
+         if (culled(&a->s, &b->s, &c->s)) return;
+@@ -1276,13 +1379,30 @@ static FILE *g_dump_file;
  
  /* Describe every draw of the next whole frame into `path` (F12 in the host
   * window). Same format as PSP2I_GE_DUMP_FLIP, which goes to stderr. */
@@ -583,7 +1148,7 @@ index 454c7d5..5b2a0f0 100644
  }
  
  /* PSP2I_GE_DUMP_FLIP=N: describe every draw of frame N (counted in display
-@@ -1300,8 +1409,8 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
+@@ -1300,8 +1420,8 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
      if (g_dump_req) {
          if (g_dump_flip < 0) g_dump_flip = (long)psp_display_flips() + 1;
          if (psp_display_flips() > (uint64_t)g_dump_flip) {
@@ -594,7 +1159,7 @@ index 454c7d5..5b2a0f0 100644
              g_dump_req = 0; g_dump_flip = -1;
          }
      }
-@@ -1326,9 +1435,23 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
+@@ -1326,9 +1446,23 @@ static void dump_draw(uint32_t type, uint32_t n, const pvtx *buf) {
              R[0xC9], R[0xCA] & 0xFFFFFF, R[0xDF], R[0xE0] & 0xFFFFFF, R[0xE1] & 0xFFFFFF, R[0xDB],
              R[0x27] & 1, R[0xE8] & 0xFFFFFF, R[0xE9] & 0xFF, R[0xE7] & 1, R[0x55] & 0xFFFFFF, R[0x58] & 0xFF,
              R[0x50] & 1, R[0xC5], R[0xC6], R[0xC7]);
@@ -619,7 +1184,7 @@ index 454c7d5..5b2a0f0 100644
                  i, p->s.x, p->s.y, p->s.z, p->s.u, p->s.v, p->s.r, p->s.g, p->s.b, p->s.a,
                  p->clip[0], p->clip[1], p->clip[2], p->clip[3]);
      }
-@@ -1372,6 +1495,7 @@ static int hw_draw(uint32_t type, const pvtx *buf, uint32_t n);
+@@ -1372,6 +1506,7 @@ static int hw_draw(uint32_t type, const pvtx *buf, uint32_t n);
   * through mode, clear mode, points, lines and sprites keep the CPU path. */
  
  static void fill_hw_state(psp_gpu_state *st);
@@ -627,7 +1192,7 @@ index 454c7d5..5b2a0f0 100644
  static int g_gpu_tl = 1;
  static uint64_t g_tl_draws, g_tl_refused;
  void psp_gpu_set_gpu_transform(int on) { g_gpu_tl = on != 0; }
-@@ -1493,7 +1617,9 @@ static int tl_draw(uint32_t type, uint32_t n, uint32_t vaddr, uint32_t iaddr, ui
+@@ -1493,7 +1628,9 @@ static int tl_draw(uint32_t type, uint32_t n, uint32_t vaddr, uint32_t iaddr, ui
      return 1;
  }
  
@@ -637,7 +1202,7 @@ index 454c7d5..5b2a0f0 100644
      const uint32_t vt = R[0x12];
      layout L;
      make_layout(vt, &L);
-@@ -1528,6 +1654,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+@@ -1528,6 +1665,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
          read_one(vaddr + idx * (uint32_t)morph_stride, vt, &L, &rv);
          pvtx *o = &buf[i];
          memset(o, 0, sizeof *o);
@@ -645,7 +1210,7 @@ index 454c7d5..5b2a0f0 100644
          material_or_vertex(&rv, &o->s);
          if (g_through) {
              tex_coords(&rv, &o->s);
-@@ -1538,6 +1665,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+@@ -1538,6 +1676,7 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
              if (skin) psp_ge_skin(g_bone, rv.w, (int)VT_NWEIGHT(vt), rv.pos, rv.nrm, mp, mn);
              else { memcpy(mp, rv.pos, sizeof mp); memcpy(mn, rv.nrm, sizeof mn); }
              psp_ge_mul43(g_world, mp, wp);
@@ -653,7 +1218,7 @@ index 454c7d5..5b2a0f0 100644
              if (lit || map_mode == 2) {
                  if (R[0x51] & 1) for (int k = 0; k < 3; k++) mn[k] = -mn[k];   /* reverse normals */
                  psp_ge_mul33(g_world, mn, wn);
-@@ -1559,7 +1687,20 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
+@@ -1559,7 +1698,20 @@ void psp_gpu_prim(uint32_t type, uint32_t count, uint32_t vaddr, uint32_t iaddr)
      }
  
      dump_draw(type, n, buf);
@@ -675,7 +1240,7 @@ index 454c7d5..5b2a0f0 100644
      /* PSP2I_GPU_VERIFY=N checks every Nth primitive (1 = all of them). */
      if (g_verify < 0) { const char *e = getenv("PSP2I_GPU_VERIFY"); g_verify = e ? (atoi(e) > 0 ? atoi(e) : 1) : 0; }
      static uint64_t nth;
-@@ -1754,6 +1895,23 @@ uint64_t psp_gpu_verify_report(FILE *out) {
+@@ -1754,6 +1906,23 @@ uint64_t psp_gpu_verify_report(FILE *out) {
  
  /* ---- hardware backend: draw state and helpers ------------------------------------ */
  
@@ -699,7 +1264,7 @@ index 454c7d5..5b2a0f0 100644
  static void fill_hw_state(psp_gpu_state *st) {
      memset(st, 0, sizeof *st);
      st->fb_addr = g_fb; st->fb_stride = g_fbw; st->fb_fmt = g_psm;
-@@ -1794,11 +1952,15 @@ static void fill_hw_state(psp_gpu_state *st) {
+@@ -1794,11 +1963,15 @@ static void fill_hw_state(psp_gpu_state *st) {
      st->bsrc = (int)(R[0xDF] & 0xF); st->bdst = (int)((R[0xDF] >> 4) & 0xF); st->beq = (int)((R[0xDF] >> 8) & 0xF);
      st->fixa = R[0xE0] & 0xFFFFFF; st->fixb = R[0xE1] & 0xFFFFFF;
      st->mask_rgb = R[0xE8] & 0xFFFFFF; st->mask_a = R[0xE9] & 0xFF;
@@ -716,7 +1281,7 @@ index 454c7d5..5b2a0f0 100644
      for (uint32_t y = 0; y < h; y++)
          for (uint32_t x = 0; x < w; x++)
              out[y * w + x] = F.ok && g_tex ? fast_texel(x, y) : fetch_texel(x, y);
-@@ -1816,6 +1978,104 @@ static uint64_t hash_bytes(uint64_t h, const uint8_t *p, size_t n) {
+@@ -1816,6 +1989,104 @@ static uint64_t hash_bytes(uint64_t h, const uint8_t *p, size_t n) {
      return h;
  }
  
@@ -821,7 +1386,7 @@ index 454c7d5..5b2a0f0 100644
  uint64_t psp_gpu_texture_hash(void) {
      static const int bpp_of[11] = { 16, 16, 16, 32, 4, 8, 16, 32, 4, 8, 8 };
      const int psm = (int)(R[0xC3] & 0xF);
-@@ -1982,6 +2242,8 @@ void psp_gpu_cmd(uint32_t cmd, uint32_t arg) {
+@@ -1982,6 +2253,8 @@ void psp_gpu_cmd(uint32_t cmd, uint32_t arg) {
          uint32_t src = (R[0xB0] & 0xFFFFF0u) | ((R[0xB1] & 0x0F0000u) << 8);
          uint8_t *p = mem(src, n);
          if (p && n <= sizeof g_clut) memcpy(g_clut, p, n);
@@ -1006,7 +1571,7 @@ index 441f88f..ec74919 100644
          if (!c->have_pic) { memset(o, 0, (size_t)w * bpp); continue; }
          const uint32_t *s = c->pic + (size_t)(y + row) * c->pic_w + x;
 diff --git a/src/hle/net.c b/src/hle/net.c
-index 4a06d7f..ad9b63e 100644
+index 4a06d7f..8640d4f 100644
 --- a/src/hle/net.c
 +++ b/src/hle/net.c
 @@ -34,6 +34,11 @@
@@ -1021,7 +1586,16 @@ index 4a06d7f..ad9b63e 100644
  #else
  #  include <ifaddrs.h>
  #  include <net/if.h>
-@@ -139,6 +144,8 @@ static int host_info_query(psp_net_host *out) {
+@@ -82,6 +87,8 @@ static void sockets_up(void) {
+  * 16.7 ms. A network change still shows within 2 s. */
+ static int host_info_query(psp_net_host *out);
+ void psp_net_set_forced_off(int off) { g_forced_off = off != 0; }
++static int g_solo;
++void psp_net_set_solo(int on) { g_solo = on != 0; }
+ 
+ int psp_net_host_info(psp_net_host *out) {
+     static psp_net_host cached;
+@@ -139,6 +146,8 @@ static int host_info_query(psp_net_host *out) {
              }
          }
          free(list);
@@ -1030,6 +1604,29 @@ index 4a06d7f..ad9b63e 100644
  #else
          struct ifaddrs *ifs = NULL;
          if (getifaddrs(&ifs) == 0) {
+@@ -218,7 +227,7 @@ static void net_log(const char *fmt, ...) {
+ /* 1 = the WLAN switch is on. A PSP game shows "the WLAN switch is OFF" for
+  * 0, so this follows the host's connection. */
+ static void hle_WlanGetSwitchState(void) {
+-    psp_ret(psp_net_host_info(NULL) ? 1u : 0u);
++    psp_ret(g_solo || psp_net_host_info(NULL) ? 1u : 0u);
+ }
+ 
+ static void hle_WlanGetEtherAddr(void) {
+@@ -479,6 +488,13 @@ static void netconf_finish(void) {
+             result = SCE_NET_APCTL_ERROR_WLAN_SWITCH_OFF;
+             net_log("network dialog: no host network -- failed");
+         }
++    } else if (g_solo) {
++        char group[9] = { 0 };
++        const uint32_t ap = g_nc_param ? psp_read32(g_nc_param + 0x34) : 0;   /* adhocparam: name[8], timeout */
++        if (ap) psp_mem_read_block(group, ap, 8);
++        result = 0;
++        net_log("network dialog: ad hoc action %d -- solo (no other players)", g_nc_action);
++        psp_adhoc_solo_connected(group);
+     } else {
+         result = SCE_NET_APCTL_ERROR_WLAN_SWITCH_OFF;
+         net_log("network dialog: ad hoc is not available -- failed");
 diff --git a/src/hle/net_sock.c b/src/hle/net_sock.c
 index 663d9ce..4aeb64c 100644
 --- a/src/hle/net_sock.c

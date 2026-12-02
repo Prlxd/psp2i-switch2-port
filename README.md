@@ -5,7 +5,7 @@
 Phantasy Star Portable 2 Infinity running natively on Switch 2 under [kaiHEN](https://github.com/ouncebrew/kaihen).
 Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static recompilation of the game.
 
-**Status: beta (v0.9.5).** Offline play only.
+**Status: beta (v0.9.8).** Offline play only.
 
 ## Features
 
@@ -15,6 +15,9 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 - **Custom texture packs** (PPSSPP format), loaded at start-up so they never pop in or stutter.
 - **CPU boost** while playing, so even the busiest fights hold 60 fps (can be turned off).
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
+- **Multi Mode on your own**, with no network: the Internet-Multi Mode only missions can be played solo.
+- **Adjustable camera distance** and **smaller chat bubbles** if you want them.
+- **Action palette on four buttons**: L / R move left and right, ZL / ZR move up and down.
 - An in-game settings menu (R3), saved between sessions.
 
 For what changed in each version, see [Releases](https://github.com/Prlxd/psp2i-switch2-port/releases).
@@ -74,6 +77,7 @@ before copying.
 
 - **R3** (press the right stick): open and close the settings menu.
 - **Right stick**: camera.
+- **L / R**: move the action palette left / right. **ZL / ZR**: move it up / down a row.
 - **+ and - together**: quit to the homebrew menu.
 
 ## Settings
@@ -93,6 +97,17 @@ Open the menu with **R3**. Changes are saved to `sdmc:/switch/psp2i/psp2i.ini` a
 | Scaling | Nearest | How the picture is scaled to the screen: `Nearest` keeps it crisp, `Bilinear` smooths it. FXAA can be added. |
 
 `cpu_boost=off` in `psp2i.ini` keeps the CPU at its normal speed (less battery use, more slowdown in busy fights).
+
+The **GAMEPLAY** page has:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| Camera distance | 1.0x | How far the camera follows behind you, 0.8x to 1.5x. |
+| Multi enemy boost | Off | In solo Multi Mode, enemies keep their normal single-player stats. `On` gives them Multi Mode's extra HP (x2 to x2.5), as when playing with others. |
+| Chat bubble size | 100% | The speech bubbles over characters' heads, 50% to 100%. |
+
+Multi Mode runs on your own: nothing is sent and no other players can join. `multi_mode=off` in `psp2i.ini` turns
+it off (the game then sees the PSP's WLAN switch as off).
 
 The menu also has volume (master, music, effects), right-stick camera speed and swapping Circle and Cross.
 
@@ -119,7 +134,7 @@ during play.
 - At 5x, big see-through effects (lightning, warp attacks) close to the camera can drop frames.
 - Distant scenery, such as rows of trees on far hills, can flicker as the camera moves.
 - The intro movie's sound can be choppy.
-- No online play or ad hoc multiplayer.
+- No online play or multiplayer: Multi Mode is solo only.
 
 ## Reporting a problem
 

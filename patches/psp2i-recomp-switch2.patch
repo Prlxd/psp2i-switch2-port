@@ -60,6 +60,31 @@ index 0000000..97e43f4
 +08DFB134
 +08DFBE3C
 +08DFC170
+diff --git a/port/hooks.txt b/port/hooks.txt
+index 1538e44..6d367d7 100644
+--- a/port/hooks.txt
++++ b/port/hooks.txt
+@@ -22,6 +22,7 @@
+ 0x08D5B844   # input library: held buttons' repeat (timer += 60/fps, 0 at 120): finer timer at over 60 fps (host/framerate.c)
+ 0x08A16794   # camera yaw/pitch input (writes *a1, *a2): right-stick camera (host/camera.c, from rightstick.txt)
+ 0x08AFA530   # "camera is being controlled" test: right stick counts, for the call at 0x08AF8C48 only
++0x08AFA714   # camera: set eye and target (camera a0; every camera mode, every frame): the follow camera's distances scaled by the camera-distance setting first (host/camera.c)
+ 0x0886EA30   # the game's debug printf (a stub in the release build): its messages go to game_log.txt (host/gamelog.c)
+ 0x08D25714   # QuestDataManager: quest table by ID (session server): logged in game_log.txt (host/gamelog.c)
+ 0x08D56918   # archive find-by-name (used by the quest data manager): quest-table names logged (host/gamelog.c)
+@@ -54,3 +55,12 @@
+ 0x08AC1BD8   # a slot object called through its table: a stale one is passed over, not called (host/framerate.c)
+ 0x08D57B48   # package loader: one file's resource (names for model extraction, host/modelx.c)
+ 0x08D59624   # model resource setup: LOAD MODELS replaces the object at +0x10 (host/modelx.c)
++0x08957690   # quest script system.is_infra_mode: yes in solo Multi Mode, so Internet-Multi Mode only missions run (host/multimode.c)
++0x08957704   # quest script infra.is_infra_mode: yes in solo Multi Mode (host/multimode.c)
++0x088277A8   # EnemyParam: Multi Mode stat scaling for a new enemy (HP x2.5): skipped in solo Multi Mode unless multi_enemy_boost=on (host/multimode.c)
++0x089F0E80   # UI node open/close animation value: scaled for chat bubbles (host/bubble.c)
++0x089F0FEC   # the same with other timings (bubbles of kind 3): scaled too (host/bubble.c)
++0x089E15C8   # palette: previous row -- after a trigger, the trigger decides the move (host/palette_nav.c)
++0x089E1494   # palette: next row -- the same
++0x089E1708   # palette: move left -- the same
++0x089E186C   # palette: move right -- the same
 diff --git a/port/host/atrac_at3.c b/port/host/atrac_at3.c
 index 4957259..6410dd0 100644
 --- a/port/host/atrac_at3.c
@@ -104,6 +129,193 @@ index 4957259..6410dd0 100644
  static void *lib_open(const char *dir) {
      char path[900];
      snprintf(path, sizeof path, "%s\\" AT3_LIB, dir);
+diff --git a/port/host/bubble.c b/port/host/bubble.c
+new file mode 100644
+index 0000000..e05aea8
+--- /dev/null
++++ b/port/host/bubble.c
+@@ -0,0 +1,59 @@
++/* CHAT BUBBLE SIZE: smaller speech bubbles over the characters.
++ *
++ * The bubbles (partners' lines in missions, lobby talk) are UI nodes of five
++ * classes sharing one base (vtables 0x08E2CA58 / CB78 / CC58 / CD28 / CE68;
++ * the frame is window_fukidasi.unt, texture 2404). Every UI node keeps its
++ * open / close animation value at +96, computed each frame by 0x089F0E80
++ * (0 closed .. 1 open), and a bubble uses that one value for everything it
++ * draws: the text size (+140, 216 = 13.5 px, times +96), the name tag's
++ * (+136 times +96), and the frame and tail, built around the measured text
++ * (0x089CBEC0 / 0x089C52C8). Bubbles of kind 3 (+132) size their text with
++ * 0x089F0FEC instead, the same way.
++ *
++ * So the value both functions return is multiplied by the chosen size for a
++ * bubble's node only: the game lays out the smaller bubble itself -- the text
++ * wraps and the frame and tail fit it as at the normal size. A bubble below
++ * 0.05 counts as closed (0x089CAA00), far under the smallest choice (0.5). */
++
++#include "bubble.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/mem.h>
++
++#include <stdio.h>
++
++#define FN_NODE_OPEN_SCALE  0x089F0E80u   /* (node) -> f0: the open animation's value */
++#define FN_NODE_OPEN_SCALE2 0x089F0FECu   /* (node, a, b) -> f0: the same with other timings */
++
++static volatile float g_scale = 1.0f;
++static unsigned g_noted;
++
++static int is_bubble(uint32_t node) {
++    if (node < 0x08800000u || node >= 0x0A000000u) return 0;
++    switch (psp_read32(node)) {
++    case 0x08E2CA58u: case 0x08E2CB78u: case 0x08E2CC58u: case 0x08E2CD28u: case 0x08E2CE68u: return 1;
++    default: return 0;
++    }
++}
++
++static void scaled(void (*original)(void)) {
++    const float s = g_scale;
++    const uint32_t node = psp_cpu.r[4];
++    original();
++    if (s != 1.0f && is_bubble(node)) {
++        psp_cpu.f[0] *= s;
++        if (g_noted++ == 0) fprintf(stderr, "bubble: chat bubbles drawn at %d%%\n", (int)(s * 100.0f + 0.5f));
++    }
++}
++
++void bubble_set_scale(int pct) {
++    g_scale = (pct < 50 ? 50 : pct > 100 ? 100 : pct) / 100.0f;
++    g_noted = 0;
++}
++
++void bubble_init(int pct) {
++    bubble_set_scale(pct);
++    psp_hook_set(FN_NODE_OPEN_SCALE, scaled);
++    psp_hook_set(FN_NODE_OPEN_SCALE2, scaled);
++}
+diff --git a/port/host/bubble.h b/port/host/bubble.h
+new file mode 100644
+index 0000000..6d45207
+--- /dev/null
++++ b/port/host/bubble.h
+@@ -0,0 +1,8 @@
++#ifndef PSP2I_BUBBLE_H
++#define PSP2I_BUBBLE_H
++
++/* CHAT BUBBLE SIZE: the speech bubbles at pct% (50..100) of the game's size. */
++void bubble_init(int pct);
++void bubble_set_scale(int pct);
++
++#endif
+diff --git a/port/host/camera.c b/port/host/camera.c
+index 4bccbfe..1087cbc 100644
+--- a/port/host/camera.c
++++ b/port/host/camera.c
+@@ -38,6 +38,23 @@
+ #define FN_CAMERA_INPUT  0x08A16794u   /* (?, float *yaw, float *pitch) */
+ #define FN_CAMERA_ACTIVE 0x08AFA530u
+ #define RA_CAMERA_ACTIVE 0x08AF8C50u   /* return address of the call at 0x08AF8C48 */
++#define FN_CAMERA_SET    0x08AFA714u   /* (camera a0, eye a1, target a2, ?): every camera mode, every frame */
++
++/* The camera's distances: its minimum, maximum and normal distance from the
++ * player at +76, +80 and +116, and +164 the preset in use. They start as
++ * preset 0 (the camera's constructor, 0x08AF7D44, copies its defaults) and
++ * are replaced from the preset table (rows of 7 floats; columns 3, 4, 5) when
++ * the game picks another preset (0x08AFB158). */
++#define CAM_TABLE   0x08E98E44u
++#define CAM_ROW     28u
++#define CAM_PRESETS 37u
++#define CAM_PRESET  164u
++static const uint32_t CAM_FIELD[3] = { 76, 80, 116 }, CAM_COLUMN[3] = { 3, 4, 5 };
++
++static float    g_dist = 1.0f;
++static uint32_t g_log_cam, g_log_preset = ~0u;
++static float    g_log_dist;
++static uint64_t n_set_calls, n_scaled;
+ 
+ static float   g_speed = CAMERA_SPEED_MIN;
+ static uint64_t n_input_calls, n_yaw_set, n_pitch_set, n_active_calls, n_active_set;
+@@ -101,8 +118,50 @@ static void hook_camera_active(void (*original)(void)) {
+     }
+ }
+ 
++static float table_dist(uint32_t preset, int k) {
++    return psp_read_f32(CAM_TABLE + preset * CAM_ROW + 4u * CAM_COLUMN[k]);
++}
++
++/* Each distance that is still the preset's own, or the preset's times one of
++ * the menu's factors (an earlier setting), becomes the preset's times the
++ * setting; one the game set to something else (a scripted shot) is left. */
++static void camera_scale(uint32_t cam) {
++    const uint32_t preset = psp_read32(cam + CAM_PRESET);
++    if (preset >= CAM_PRESETS) return;
++    int changed = 0;
++    for (int k = 0; k < 3; k++) {
++        const float base = table_dist(preset, k), have = psp_read_f32(cam + CAM_FIELD[k]), want = base * g_dist;
++        if (!(base > 0.0f) || fabsf(have - want) <= 0.0005f * base) continue;
++        const float r = have / base;
++        const float step = (r - 0.8f) / 0.1f;
++        if (!(r >= 0.79f && r <= 1.51f && fabsf(step - roundf(step)) < 0.01f)) continue;
++        psp_write_f32(cam + CAM_FIELD[k], want);
++        changed = 1;
++    }
++    if (changed) n_scaled++;
++    if (cam != g_log_cam || preset != g_log_preset || g_dist != g_log_dist) {
++        g_log_cam = cam; g_log_preset = preset; g_log_dist = g_dist;
++        fprintf(stderr, "camera: preset %u, distance %.1f (%.1f to %.1f) at %.1fx\n", (unsigned)preset,
++                (double)psp_read_f32(cam + 116), (double)psp_read_f32(cam + 76), (double)psp_read_f32(cam + 80), (double)g_dist);
++    }
++}
++
++static void hook_camera_set(void (*original)(void)) {
++    n_set_calls++;
++    camera_scale(psp_cpu.r[4]);
++    original();
++}
++
++void camera_set_distance(float f) {
++    if (!(f >= 0.8f)) f = 0.8f;
++    if (f > 1.5f) f = 1.5f;
++    g_dist = f;
++}
++float camera_distance(void) { return g_dist; }
++
+ void camera_init(float speed) {
+     camera_set_speed(speed);
++    psp_hook_set(FN_CAMERA_SET, hook_camera_set);
+     psp_hook_set(FN_CAMERA_INPUT, hook_camera_input);
+     psp_hook_set(FN_CAMERA_ACTIVE, hook_camera_active);
+ }
+@@ -111,4 +170,6 @@ void camera_report(FILE *out) {
+     fprintf(out, "  right-stick camera  input calls %llu (yaw set %llu, pitch set %llu); camera-active calls %llu (forced %llu); %.2fx\n",
+             (unsigned long long)n_input_calls, (unsigned long long)n_yaw_set, (unsigned long long)n_pitch_set,
+             (unsigned long long)n_active_calls, (unsigned long long)n_active_set, (double)g_speed);
++    fprintf(out, "  camera distance %.2fx: camera updates %llu, distances rescaled %llu times\n", (double)g_dist,
++            (unsigned long long)n_set_calls, (unsigned long long)n_scaled);
+ }
+diff --git a/port/host/camera.h b/port/host/camera.h
+index eaa1936..343d4be 100644
+--- a/port/host/camera.h
++++ b/port/host/camera.h
+@@ -37,6 +37,17 @@ void  camera_mouse(int dx, int dy, double dt);
+  * full, so a drifting stick stays still and full tilt is still full. */
+ void  stick_deadzone(uint8_t *x, uint8_t *y, int pct);
+ 
++/* Camera distance: the follow camera's distances (its minimum, maximum and
++ * normal distance from the player) times f, 0.8 .. 1.5 (1: the game's own).
++ * They come from the game's camera presets (the table 0x08E98E44, 37 rows;
++ * preset 0 from the camera's constructor). The hook on the camera's
++ * eye/target update (0x08AFA714, every mode, every frame) sets each distance
++ * that is still its preset's to the preset's times f, so the game's own
++ * camera code -- walls, lock-on, scripted shots -- runs unchanged, and a
++ * change applies at once. */
++void  camera_set_distance(float f);
++float camera_distance(void);
++
+ /* What the hooks apply, for tests and diagnostics. */
+ float camera_x(void);
+ float camera_y(void);
 diff --git a/port/host/fastpaths.c b/port/host/fastpaths.c
 new file mode 100644
 index 0000000..cdce35e
@@ -500,7 +712,7 @@ index 2c49b70..606b411 100644
  
  #endif /* PSP2I_FRAMERATE_H */
 diff --git a/port/host/gl_ge.c b/port/host/gl_ge.c
-index 45e5afc..f35f464 100644
+index 45e5afc..e9482a1 100644
 --- a/port/host/gl_ge.c
 +++ b/port/host/gl_ge.c
 @@ -31,11 +31,15 @@
@@ -519,7 +731,31 @@ index 45e5afc..f35f464 100644
  
  #include <psprecomp/hle.h>
  #include <psprecomp/mem.h>
-@@ -215,7 +219,11 @@ static void sc_bind_sampler(GLuint unit, GLuint s) {
+@@ -50,9 +54,12 @@
+  * through this cache and reach GL only when they change something. The
+  * cache is this file's view of the context: code elsewhere that sets state
+  * on it calls gl_ge_state_reset afterwards. */
++#ifndef GL_CLIP_DISTANCE0
++#define GL_CLIP_DISTANCE0 0x3000
++#endif
+ static struct {
+     int valid;
+-    int en_scissor, en_blend, en_depth, en_cull;         /* -1 unknown */
++    int en_scissor, en_blend, en_depth, en_cull, en_clip; /* -1 unknown */
+     GLint vp[4], sc[4];
+     GLboolean cmask[4];
+     int dmask;
+@@ -80,6 +87,9 @@ static int *sc_cap(GLenum cap) {
+     case GL_BLEND:        return &S.en_blend;
+     case GL_DEPTH_TEST:   return &S.en_depth;
+     case GL_CULL_FACE:    return &S.en_cull;
++#ifndef PSP2I_GLES
++    case GL_CLIP_DISTANCE0: return &S.en_clip;
++#endif
+     default:              return NULL;
+     }
+ }
+@@ -215,7 +225,11 @@ static void sc_bind_sampler(GLuint unit, GLuint s) {
  
  /* Deleting a bound object unbinds it: forget those bindings. */
  static void sc_forget(GLuint *slot, GLuint name) { if (*slot == name) *slot = (GLuint)-1; }
@@ -531,7 +767,7 @@ index 45e5afc..f35f464 100644
      for (GLsizei i = 0; i < n; i++) for (int u = 0; u < 4; u++) { sc_forget(&S.tex2d[u], t[i]); sc_forget(&S.texbuf[u], t[i]); }
      p_glDeleteTextures(n, t);
  }
-@@ -286,7 +294,16 @@ static void sc_delete_buffers(GLsizei n, const GLuint *b) {
+@@ -286,7 +300,16 @@ static void sc_delete_buffers(GLsizei n, const GLuint *b) {
  static int    g_ok;
  static GLuint g_prog, g_xprog, g_vao, g_xvao, g_vb;
  static GLint  u_xdst, u_xsrc, u_xrng, u_xtex;
@@ -549,7 +785,7 @@ index 45e5afc..f35f464 100644
  static uint32_t g_vb_pos;                        /* in vertices */
  
  typedef struct {
-@@ -302,7 +319,11 @@ typedef struct {
+@@ -302,7 +325,11 @@ typedef struct {
      uint64_t check_frame;
      uint64_t last_use;
      uint64_t wstamp;                             /* changes whenever its pixels may change (gl_ge_present) */
@@ -561,7 +797,7 @@ index 45e5afc..f35f464 100644
  
  typedef struct {
      int used, cleared;
-@@ -316,12 +337,23 @@ typedef struct {
+@@ -316,12 +343,23 @@ typedef struct {
      uint64_t key, hash, check_frame, last_use;
      uint32_t w, h;
      GLuint tex;
@@ -585,7 +821,7 @@ index 45e5afc..f35f464 100644
  static uint32_t g_scratch_w, g_scratch_h;
  static uint64_t g_use;
  
-@@ -417,22 +449,24 @@ static void rows_clear(rt_entry *t, uint32_t y0, uint32_t y1) {
+@@ -417,22 +455,24 @@ static void rows_clear(rt_entry *t, uint32_t y0, uint32_t y1) {
  static const char *VS_SRC =
  GLSL_HEADER
  "uniform vec4 vp;\n"
@@ -599,7 +835,7 @@ index 45e5afc..f35f464 100644
  "  float nx = a_p.x / vp.x * 2.0 - 1.0;\n"
  "  float ny = a_p.y / vp.y * 2.0 - 1.0;\n"
 -"  float nz = clamp(a_p.z / 65535.0, 0.0, 1.0);\n"
-+"  float nz = clamp(floor(a_p.z) / 65535.0, 0.0, 1.0);\n"     /* the GE's depth is a 16-bit integer, truncated */
++"  float nz = floor(a_p.z * 256.0) / (65535.0 * 256.0);\n"     /* the GE's 16-bit depth, kept to 1/256 of a step (PSP2I_DEPTH_FORMAT); out of 0..65535 clamped per pixel (GL_DEPTH_CLAMP) */
  "  gl_Position = vec4(nx * w, ny * w, (nz * 2.0 - 1.0) * w, w);\n"     /* window depth = nz */
 -"  v_uv = a_uv * vp.zw; v_c = a_c / 255.0;\n"
 +"  gl_Position.z = gl_Position.z * DZ.x + gl_Position.w * DZ.y;\n"     /* depth_fix: see detect_depth_mapping */
@@ -616,7 +852,7 @@ index 45e5afc..f35f464 100644
  "void main() {\n"
  "  vec4 c = v_c;\n"
  "  if (misc.x != 0u) { o_c = c; return; }\n"
-@@ -448,6 +482,7 @@ GLSL_HEADER
+@@ -448,6 +488,7 @@ GLSL_HEADER
  "    if (tf.w != 0u) rgb *= 2.0;\n"
  "    c = vec4(clamp(rgb, 0.0, 1.0), a);\n"
  "  }\n"
@@ -624,8 +860,21 @@ index 45e5afc..f35f464 100644
  "  if (at.x != 0u) {\n"
  "    uint ai = uint(round(c.a * 255.0)) & at.w; uint r = at.z & at.w; bool ok;\n"
  "    uint fn = at.y;\n"
-@@ -470,7 +505,8 @@ GLSL_HEADER
+@@ -468,9 +509,21 @@ GLSL_HEADER
+  * target: the numbers the CPU path hands gl_draw, as clip-space positions,
+  * so GL clips them and interpolates with perspective. Depth is clamped per
   * pixel (GL_DEPTH_CLAMP). */
++/* The near plane: the GE clips to z = -w (its clip space is OpenGL style)
++ * and clamps depth, never drawing what lies between the camera and that
++ * plane; GL_DEPTH_CLAMP turns GL's own near clip off, and PSP2i's near plane
++ * is a few units out, so pieces of the arena right in front of the camera
++ * came out as huge flat wedges (Giel Zohg). Clip there ourselves, and at
++ * w > 0, as gpu.c's emit_tri does on the CPU path. */
++#ifdef PSP2I_GLES
++#define TL_CLIP ""
++#else
++#define TL_CLIP "  gl_ClipDistance[0] = cl.z + cl.w; gl_ClipDistance[1] = cl.w - 1e-5;\n"
++#endif
  static const char *TLVS_SRC =
  GLSL_HEADER
 -"uniform vec4 U[81]; uniform ivec4 LI[4]; uniform vec4 vp;\n"
@@ -634,7 +883,7 @@ index 45e5afc..f35f464 100644
  "uniform usamplerBuffer VB;\n"
  "out vec2 v_uv; out vec4 v_c;\n"
  "uint wd(int a) { return texelFetch(VB, a >> 2).r; }\n"
-@@ -572,15 +608,22 @@ GLSL_HEADER
+@@ -572,15 +625,27 @@ GLSL_HEADER
  "    else s3 = nrm;\n"
  "    vec3 q3 = m43(10, s3);\n"
  "    float q = q3.z != 0.0 ? q3.z : 1.0;\n"
@@ -651,15 +900,20 @@ index 45e5afc..f35f464 100644
 + * Left fractional, GL's rounding made a value one step off -- enough to
 + * flip a test between layers one unit apart (the minimap's window/map). */
 +"  float zc = (cl.z * U[37].z + cl.w * U[38].z) * (2.0 / 65535.0) - cl.w;\n"
-+"  if (cl.w > 0.0) { float zw = clamp(floor(cl.z * U[37].z / cl.w + U[38].z), 0.0, 65535.0); zc = (zw * (2.0 / 65535.0) - 1.0) * cl.w; }\n"
++/* Not clamped per corner: a corner past the far plane (with the draw
++ * distance raised, PSP2i's long water and ground triangles reach it) would
++ * flatten the depth of the whole triangle -- the beach water came up through
++ * the piers near the camera. GL_DEPTH_CLAMP clamps per pixel instead. */
++"  if (cl.w > 0.0) { float zw = floor((cl.z * U[37].z / cl.w + U[38].z) * 256.0) / 256.0; zc = (zw * (2.0 / 65535.0) - 1.0) * cl.w; }\n"
 +"  gl_Position = vec4(cl.x * U[37].x * s2.x + cl.w * (U[38].x * s2.x - 1.0), cl.y * U[37].y * s2.y + cl.w * (U[38].y * s2.y - 1.0), zc, cl.w);\n"
 +"  gl_Position.z = gl_Position.z * DZ.x + gl_Position.w * DZ.y;\n"
++TL_CLIP
  "  v_uv = t * vp.zw; v_c = col / 255.0;\n"
 +"  v_f = fogp.z > 0.5 ? clamp((m43(3, wp).z + fogp.x) * fogp.y, 0.0, 1.0) : 1.0;\n"
  "}\n";
  
  /* One target's bytes as another target's pixels (d3d11.c XFER_SRC). */
-@@ -597,7 +640,8 @@ GLSL_HEADER
+@@ -597,7 +662,8 @@ GLSL_HEADER
  "uniform sampler2D Y;\n"
  "out vec4 o_c;\n"
  "uint ld(uint i) {\n"
@@ -669,7 +923,7 @@ index 45e5afc..f35f464 100644
  "  return b.x | (b.y << 8) | (b.z << 16) | (b.w << 24);\n"
  "}\n"
  "uint pack16(uint f, uint c) {\n"
-@@ -617,7 +661,7 @@ GLSL_HEADER
+@@ -617,7 +683,7 @@ GLSL_HEADER
  "}\n"
  "vec4 bytes4(uint w) { return vec4(float(w & 255u), float((w >> 8) & 255u), float((w >> 16) & 255u), float(w >> 24)) / 255.0; }\n"
  "void main() {\n"
@@ -678,7 +932,7 @@ index 45e5afc..f35f464 100644
  "  uint A = dst.x + (y * dst.y + x) * dst.w;\n"
  "  if (A < rng.x || A + dst.w > rng.y) discard;\n"
  "  uint rel = A - src.x;\n"
-@@ -644,11 +688,54 @@ static uint64_t n_rb_reason[7];
+@@ -644,11 +710,54 @@ static uint64_t n_rb_reason[7];
  static int g_rb_reason;
  static void rt_readback_inner(rt_entry *t);
  static int trace_on(void);
@@ -733,7 +987,7 @@ index 45e5afc..f35f464 100644
  }
  
  static uint32_t *g_rb_buf;                       /* rows read back from a target */
-@@ -661,8 +748,12 @@ static const uint32_t *read_rows(const rt_entry *t, uint32_t y0, uint32_t y1) {
+@@ -661,8 +770,12 @@ static const uint32_t *read_rows(const rt_entry *t, uint32_t y0, uint32_t y1) {
          if (!p) return NULL;
          g_rb_buf = p; g_rb_cap = need;
      }
@@ -747,7 +1001,7 @@ index 45e5afc..f35f464 100644
      return g_rb_buf;
  }
  
-@@ -715,8 +806,21 @@ static void rt_upload(rt_entry *t) {
+@@ -715,8 +828,21 @@ static void rt_upload(rt_entry *t) {
              px[y * t->stride + x] = c;
          }
      }
@@ -771,7 +1025,7 @@ index 45e5afc..f35f464 100644
      free(px);
      uint32_t bytes = t->rows * t->stride * (uint32_t)bpp;
      if (t->off + bytes > VRAM_SIZE) bytes = VRAM_SIZE - t->off;
-@@ -765,7 +869,7 @@ static rt_entry *rt_get(uint32_t off, uint32_t stride, int fmt, uint32_t rows) {
+@@ -765,7 +891,7 @@ static rt_entry *rt_get(uint32_t off, uint32_t stride, int fmt, uint32_t rows) {
          }
          t->off = off; t->stride = stride; t->fmt = fmt;
          t->w = stride; t->h = 512;
@@ -780,16 +1034,33 @@ index 45e5afc..f35f464 100644
          t->fbo = new_fbo(t->tex);
          if (!t->fbo) { if (t->tex) glDeleteTextures(1, &t->tex); memset(t, 0, sizeof *t); return NULL; }
          t->used = 1;
-@@ -813,7 +917,7 @@ static depth_entry *depth_get(uint32_t off, uint32_t w, uint32_t h) {
+@@ -796,6 +922,16 @@ static void rt_check(rt_entry *t) {
+     pages_set(g_pg_armed, t->off, t->off + bytes);
+ }
+ 
++/* Depth buffers hold 24 bits, and depth is kept to 1/256 of the GE's 16-bit
++ * step rather than to the step itself: at 16 bits, scenery far off (with the
++ * draw distance raised) had too few steps between its layers and flickered.
++ * Still a fixed grid, so equal geometry gives equal depth and layers one GE
++ * unit apart stay apart. */
++#ifndef GL_DEPTH_COMPONENT24
++#define GL_DEPTH_COMPONENT24 0x81A6
++#endif
++#define PSP2I_DEPTH_FORMAT GL_DEPTH_COMPONENT24
++
+ /* ---- depth buffers ---------------------------------------------------------------------- */
+ 
+ static depth_entry *depth_get(uint32_t off, uint32_t w, uint32_t h) {
+@@ -813,7 +949,7 @@ static depth_entry *depth_get(uint32_t off, uint32_t w, uint32_t h) {
          }
          glGenRenderbuffers(1, &d->rb);
          glBindRenderbuffer(GL_RENDERBUFFER, d->rb);
 -        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, (GLsizei)w, (GLsizei)h);
-+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, (GLsizei)w * g_k, (GLsizei)h * g_k);
++        glRenderbufferStorage(GL_RENDERBUFFER, PSP2I_DEPTH_FORMAT, (GLsizei)w * g_k, (GLsizei)h * g_k);
          d->off = off; d->w = w; d->h = h; d->used = 1; d->cleared = 0;
      }
      d->last_use = ++g_use;
-@@ -902,6 +1006,8 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
+@@ -902,6 +1038,8 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
          g_rep_tex[slot].tex = new_texture((uint32_t)w, (uint32_t)h);
          glBindTexture(GL_TEXTURE_2D, g_rep_tex[slot].tex);
          glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, img);
@@ -798,7 +1069,7 @@ index 45e5afc..f35f464 100644
          n_tex_replaced++;
      }
      e.tex = g_rep_tex[slot].tex;
-@@ -909,6 +1015,228 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
+@@ -909,6 +1047,228 @@ static tex_entry *tex_replacement(const psp_gpu_state *st) {
      return &e;
  }
  
@@ -1027,7 +1298,7 @@ index 45e5afc..f35f464 100644
  static tex_entry *tex_get(const psp_gpu_state *st) {
      if (g_tex_source) {
          tex_entry *r = tex_replacement(st);
-@@ -916,9 +1244,9 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
+@@ -916,9 +1276,9 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
      }
      tex_entry *e = tex_find(st->tex_key);
      uint64_t f = frame_no();
@@ -1039,7 +1310,7 @@ index 45e5afc..f35f464 100644
      if (!e) {
          for (int i = 0; i < MAX_TEX && !e; i++) if (!g_tex[i].used) e = &g_tex[i];
          if (!e) {
-@@ -937,9 +1265,13 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
+@@ -937,9 +1297,13 @@ static tex_entry *tex_get(const psp_gpu_state *st) {
      glBindTexture(GL_TEXTURE_2D, e->tex);
      glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)st->tex_w, (GLsizei)st->tex_h, GL_RGBA, GL_UNSIGNED_BYTE, px);
      free(px);
@@ -1054,7 +1325,7 @@ index 45e5afc..f35f464 100644
  }
  
  /* ---- blend / depth / sampler state -------------------------------------------------------- */
-@@ -1008,14 +1340,25 @@ static void apply_depth(const psp_gpu_state *st, int have_depth) {
+@@ -1008,14 +1372,25 @@ static void apply_depth(const psp_gpu_state *st, int have_depth) {
      else { glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); }
  }
  
@@ -1084,7 +1355,7 @@ index 45e5afc..f35f464 100644
      }
      return g_samp[k];
  }
-@@ -1025,23 +1368,103 @@ static GLuint sampler(int linear, int cu, int cv) {
+@@ -1025,23 +1400,103 @@ static GLuint sampler(int linear, int cu, int cv) {
  static int rt_resolve_copy(rt_entry *r);
  static int xfer_enabled(void);
  static int g_tex_self;                  /* the last texture_view sampled the target being drawn to */
@@ -1192,7 +1463,7 @@ index 45e5afc..f35f464 100644
  static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scale[2]) {
      const uint32_t toff = vram_off(st->tex_addr);
      const int in_vram = (st->tex_addr & 0x0F000000u) == 0x04000000u;
-@@ -1055,6 +1478,11 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
+@@ -1055,6 +1510,11 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
                  scale[0] = 1.0f / (float)r->w;
                  scale[1] = 1.0f / (float)r->h;
                  if (r == target) g_tex_self = 1;
@@ -1204,7 +1475,7 @@ index 45e5afc..f35f464 100644
                  return r != target ? r->tex : scratch_copy(r);
              }
          }
-@@ -1067,11 +1495,25 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
+@@ -1067,11 +1527,25 @@ static GLuint texture_view(const psp_gpu_state *st, rt_entry *target, float scal
                  scale[0] = 1.0f / (float)t->w;
                  scale[1] = 1.0f / (float)t->h;
                  if (t == target) g_tex_self = 1;
@@ -1230,7 +1501,7 @@ index 45e5afc..f35f464 100644
      tex_entry *e = tex_get(st);
      scale[0] = 1.0f / (float)st->tex_w;
      scale[1] = 1.0f / (float)st->tex_h;
-@@ -1121,9 +1563,9 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
+@@ -1121,9 +1595,9 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
      uint32_t y0 = (i0 - t->off) / rt, y1 = (i1 - t->off + rt - 1) / rt;
      if (y1 > t->h) y1 = t->h;
      glBindFramebuffer(GL_FRAMEBUFFER, t->fbo);
@@ -1242,7 +1513,7 @@ index 45e5afc..f35f464 100644
      glDisable(GL_BLEND);
      glDisable(GL_DEPTH_TEST);
      glDepthMask(GL_FALSE);
-@@ -1131,7 +1573,7 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
+@@ -1131,7 +1605,7 @@ static void rt_xfer(rt_entry *t, rt_entry *o, uint32_t a, uint32_t b, int own) {
      glUseProgram(g_xprog);
      glUniform4ui(u_xdst, t->off, t->stride, (GLuint)t->fmt, (GLuint)bpp_of(t->fmt));
      glUniform4ui(u_xsrc, o->off, o->stride, (GLuint)o->fmt, (GLuint)bpp_of(o->fmt));
@@ -1251,7 +1522,7 @@ index 45e5afc..f35f464 100644
      glActiveTexture(GL_TEXTURE0 + 1);
      glBindTexture(GL_TEXTURE_2D, o->tex);
      glBindSampler(1, 0);
-@@ -1174,7 +1616,8 @@ static int rt_resolve_copy(rt_entry *r) {
+@@ -1174,7 +1648,8 @@ static int rt_resolve_copy(rt_entry *r) {
  
  /* ---- the draw ------------------------------------------------------------------------------------ */
  
@@ -1261,7 +1532,7 @@ index 45e5afc..f35f464 100644
  static draw_prog g_dp, g_tlp;           /* screen-space vertices (VS_SRC); the vertex work on the GPU (TLVS_SRC) */
  static GLint  u_tl_u, u_tl_li;
  /* The uniforms last sent, in groups that change independently (render.h
-@@ -1229,6 +1672,22 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
+@@ -1229,6 +1704,22 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
          }
      }
  
@@ -1284,7 +1555,7 @@ index 45e5afc..f35f464 100644
      depth_entry *d = NULL;
      if (st->zb_stride && (st->ztest || (st->clear && (st->clear_which & 4))))
          d = depth_get(vram_off(st->zb_addr), t->w, t->h);
-@@ -1249,9 +1708,9 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
+@@ -1249,9 +1740,9 @@ static rt_entry *draw_target(const psp_gpu_state *st, depth_entry **dp, GLuint *
  static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLuint tex, const draw_prog *p,
                         const float uvs[2]) {
      bind_target(t, d);
@@ -1296,7 +1567,7 @@ index 45e5afc..f35f464 100644
      int approx = 0;
      apply_blend(st, &approx);
      if (approx) n_approx++;
-@@ -1264,13 +1723,25 @@ static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLu
+@@ -1264,13 +1755,25 @@ static void draw_state(const psp_gpu_state *st, rt_entry *t, depth_entry *d, GLu
      glUniform4ui(p->tf, (GLuint)(st->tex != 0), (GLuint)st->tfunc, (GLuint)st->trgba, (GLuint)st->tdbl);
      glUniform4ui(p->at, (GLuint)(st->atest && !st->clear), (GLuint)st->afunc, st->aref, st->amask);
      glUniform4ui(p->misc, (GLuint)st->clear, 0, 0, 0);
@@ -1323,7 +1594,7 @@ index 45e5afc..f35f464 100644
      int y0 = (int)ymin - 1, y1 = (int)ymax + 2;
      if (y0 < st->sy0) y0 = st->sy0;
      if (y1 > st->sy1 + 1) y1 = st->sy1 + 1;
-@@ -1284,8 +1755,24 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+@@ -1284,8 +1787,24 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
      depth_entry *d;
      GLuint tex;
      float uvs[2];
@@ -1348,7 +1619,7 @@ index 45e5afc..f35f464 100644
  
      /* Vertices into the ring. glBufferSubData, not glMapBufferRange: a map
       * hands memory back to the caller, which makes a threaded driver (NVIDIA's
-@@ -1323,6 +1810,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+@@ -1323,6 +1842,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
  
      draw_state(st, t, d, tex, &g_dp, uvs);
      glBindVertexArray(g_vao);
@@ -1356,7 +1627,7 @@ index 45e5afc..f35f464 100644
      glDrawArrays(GL_TRIANGLES, first, nverts);
  
      float ymin = 1e9f, ymax = -1e9f;
-@@ -1354,7 +1842,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
+@@ -1354,7 +1874,7 @@ static int gl_draw(const psp_gpu_state *st, const psp_gpu_vertex *v, int nverts)
  static uint8_t  g_tlb_v[TLB_VBYTES];
  static uint32_t g_tlb_i[TLB_IDX];
  static struct {
@@ -1365,15 +1636,24 @@ index 45e5afc..f35f464 100644
      psp_gpu_state st;
      float u[PSP_TL_NU * 4];
      int32_t i[PSP_TL_NI * 4];            /* with the misalignment (LAYOUT0.y) zeroed */
-@@ -1415,6 +1903,7 @@ static void tl_flush(void) {
+@@ -1415,7 +1935,16 @@ static void tl_flush(void) {
          glFrontFace(GL_CCW);
          glCullFace(B.cull == 1 ? GL_FRONT : GL_BACK);
      }
 +    if (B.fb) { p_glTextureBarrier(); n_self_fb++; }
++#ifndef PSP2I_GLES
++    glEnable(GL_CLIP_DISTANCE0);                          /* TL_CLIP: only this program writes them */
++    glEnable(GL_CLIP_DISTANCE0 + 1);
++#endif
      glDrawElements(GL_TRIANGLES, B.nidx, GL_UNSIGNED_INT, (const void *)(uintptr_t)ifirst);
++#ifndef PSP2I_GLES
++    glDisable(GL_CLIP_DISTANCE0);
++    glDisable(GL_CLIP_DISTANCE0 + 1);
++#endif
      if (B.cull) glDisable(GL_CULL_FACE);
      n_tl_gl_draws++;
-@@ -1465,10 +1954,18 @@ static int gl_draw_tl(const psp_gpu_state *st, const psp_gpu_tl *tl) {
+ }
+@@ -1465,10 +1994,18 @@ static int gl_draw_tl(const psp_gpu_state *st, const psp_gpu_tl *tl) {
      GLuint tex;
      float uvs[2];
      g_tex_self = 0;
@@ -1392,7 +1672,7 @@ index 45e5afc..f35f464 100644
      B.cull = tl->cull;
      B.st = *st;
      memcpy(B.u, tl->u, sizeof B.u);
-@@ -1504,6 +2001,211 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
+@@ -1504,6 +2041,211 @@ static void gl_vram_written(uint32_t addr, uint32_t bytes) {
              g_rt[i].check_frame = (uint64_t)-1;
  }
  
@@ -1604,7 +1884,7 @@ index 45e5afc..f35f464 100644
  static void gl_cpu_access(uint32_t off, uint32_t size) {
      const uint32_t a0 = off, a1 = off + size > VRAM_SIZE ? VRAM_SIZE : off + size;
      if (a0 >= a1) return;
-@@ -1516,7 +2218,24 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
+@@ -1516,7 +2258,24 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
      if (dirty) {
          for (int i = 0; i < MAX_RT; i++)
              if (g_rt[i].used && g_rt[i].dirty && overlaps(a0, a1, g_rt[i].off, rt_end(&g_rt[i])))
@@ -1630,7 +1910,7 @@ index 45e5afc..f35f464 100644
          memset(g_pg_dirty + p0, 0, p1 - p0 + 1);
          for (int i = 0; i < MAX_RT; i++) {
              const rt_entry *t = &g_rt[i];
-@@ -1548,7 +2267,13 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
+@@ -1548,7 +2307,13 @@ static void gl_cpu_access(uint32_t off, uint32_t size) {
   * it would have seen without the thread -- and then, if it touches a target's
   * pages, has the readback done there. The GE's own VRAM reads (textures) are
   * on that thread already. */
@@ -1645,7 +1925,7 @@ index 45e5afc..f35f464 100644
  static uint64_t n_cpu_access_calls, n_vram_waits, vram_wait_us;
  static struct { uint32_t ra; uint64_t n, us; } g_vw[8];
  
-@@ -1569,10 +2294,35 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
+@@ -1569,10 +2334,35 @@ void gl_ge_vram_waits(uint64_t *n, uint64_t *us, char *top, size_t cap) {
      }
  }
  static void gl_vram_hook(uint32_t off, uint32_t size) {
@@ -1684,7 +1964,7 @@ index 45e5afc..f35f464 100644
          const uint64_t dt = psp_sched_now_us() - t0;
          if (dt >= 20) {
              const uint32_t ra = psp_cpu.r[31];
-@@ -1582,13 +2332,14 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
+@@ -1582,13 +2372,14 @@ static void gl_vram_hook(uint32_t off, uint32_t size) {
              if (k == 8) { k = 0; for (int j = 1; j < 8; j++) if (g_vw[j].us < g_vw[k].us) k = j; g_vw[k].ra = ra; g_vw[k].n = 0; g_vw[k].us = 0; }
              g_vw[k].ra = ra; g_vw[k].n++; g_vw[k].us += dt;
          }
@@ -1700,7 +1980,7 @@ index 45e5afc..f35f464 100644
      n_cpu_access_calls++;
      psp_ge_call(cpu_access_job, a, 1);
  }
-@@ -1637,7 +2388,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1637,7 +2428,9 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          if (!g_pbo[k]) glGenBuffers(1, &g_pbo[k]);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, g_pbo[k]);
          if (g_pbo_bytes[k] != bytes) { glBufferData(GL_PIXEL_PACK_BUFFER, (GLsizeiptr)bytes, NULL, GL_STREAM_READ); g_pbo_bytes[k] = bytes; }
@@ -1711,7 +1991,7 @@ index 45e5afc..f35f464 100644
          glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, (void *)0);
          glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
          fence_drop(k);
-@@ -1656,10 +2409,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
+@@ -1656,10 +2449,12 @@ int gl_ge_present(uint32_t addr, uint32_t stride, int fmt, uint32_t *out, int w,
          for (int k = 0; k < PRESENT_RING; k++)
              if (g_present_pending[k] == 1 && (best < 0 || g_present_seq[k] > g_present_seq[best])) best = k;
          if (best < 0) break;
@@ -1724,7 +2004,7 @@ index 45e5afc..f35f464 100644
          const uint8_t *m = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)g_pbo_bytes[best], GL_MAP_READ_BIT);
          if (!m) { glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); break; }
          static uint32_t lut[4][3][256];
-@@ -1785,6 +2540,71 @@ static int blit_ready(void) {
+@@ -1785,6 +2580,71 @@ static int blit_ready(void) {
      return 1;
  }
  
@@ -1796,7 +2076,7 @@ index 45e5afc..f35f464 100644
  /* The texture bound to unit 0 (tw x th texels), its top-left sx x sy part --
   * a frame fw pixels wide -- into the window, post-processed (postfx.h). */
  static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y, int vw, int vh, int cw, int ch) {
-@@ -1805,7 +2625,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
+@@ -1805,7 +2665,7 @@ static void blit_draw(float sx, float sy, int tw, int th, int fw, int x, int y,
      glUniform4f(u_bp0, p0[0], p0[1], p0[2], p0[3]);
      glUniform4f(u_bp1, p1[0], p1[1], p1[2], p1[3]);
      glUniform4f(u_bts, (float)tw, (float)th, 0.0f, 0.0f);
@@ -1805,7 +2085,7 @@ index 45e5afc..f35f464 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
  }
-@@ -1820,9 +2640,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
+@@ -1820,9 +2680,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
      if (!blit_ready() || (addr & 0x0F000000u) != 0x04000000u) return 0;
      rt_entry *t = rt_find(vram_off(addr), stride, fmt);
      if (!t || !t->dirty || t->w < (uint32_t)w || t->h < (uint32_t)h) return 0;
@@ -1817,7 +2097,7 @@ index 45e5afc..f35f464 100644
      n_present_direct++;
      return 1;
  }
-@@ -1855,7 +2676,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
+@@ -1855,7 +2716,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
      glUseProgram(g_bprog);
      glUniform4f(u_bscale, 1.0f, 1.0f, 0.0f, 0.0f);
      blit_plain();
@@ -1826,7 +2106,7 @@ index 45e5afc..f35f464 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
      return 0;
-@@ -1887,7 +2708,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
+@@ -1887,7 +2748,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
  
  /* ---- setup ------------------------------------------------------------------------------------------- */
  
@@ -1851,7 +2131,7 @@ index 45e5afc..f35f464 100644
  
  static void prog_uniforms(draw_prog *p) {
      p->vp = glGetUniformLocation(p->prog, "vp");
-@@ -1895,12 +2732,15 @@ static void prog_uniforms(draw_prog *p) {
+@@ -1895,12 +2772,15 @@ static void prog_uniforms(draw_prog *p) {
      p->tf = glGetUniformLocation(p->prog, "tf");
      p->at = glGetUniformLocation(p->prog, "at");
      p->misc = glGetUniformLocation(p->prog, "misc");
@@ -1867,7 +2147,7 @@ index 45e5afc..f35f464 100644
  static void tl_init(void) {
  #ifndef PSP2I_GLES
      if (!p_glTexBuffer || !p_glUniform4fv || !p_glUniform4iv || !p_glDrawElements || !p_glCullFace || !p_glFrontFace) {
-@@ -1909,6 +2749,7 @@ static void tl_init(void) {
+@@ -1909,6 +2789,7 @@ static void tl_init(void) {
      }
      g_tlp.prog = gl_program("ge vertex work", TLVS_SRC, FS_SRC);
      if (!g_tlp.prog) { fprintf(stderr, "gl: the vertex work stays on the CPU\n"); return; }
@@ -1875,7 +2155,7 @@ index 45e5afc..f35f464 100644
      prog_uniforms(&g_tlp);
      u_tl_u = glGetUniformLocation(g_tlp.prog, "U");
      for (int k = 0; k < 4; k++) {
-@@ -1943,14 +2784,86 @@ static void tl_init(void) {
+@@ -1943,14 +2824,86 @@ static void tl_init(void) {
      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)TLIB_BYTES, NULL, GL_STREAM_DRAW);
      glBindVertexArray(0);
      if (glGetError() != GL_NO_ERROR) { fprintf(stderr, "gl: vertex work setup failed; it stays on the CPU\n"); g_tlp.prog = 0; return; }
@@ -1911,7 +2191,7 @@ index 45e5afc..f35f464 100644
 +    glGenRenderbuffers(1, &rb);
 +    glGenRenderbuffers(1, &crb);
 +    glBindRenderbuffer(GL_RENDERBUFFER, rb);
-+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, 4, 4);
++    glRenderbufferStorage(GL_RENDERBUFFER, PSP2I_DEPTH_FORMAT, 4, 4);
 +    glBindRenderbuffer(GL_RENDERBUFFER, crb);
 +    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, 4, 4);
 +    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -1963,7 +2243,7 @@ index 45e5afc..f35f464 100644
      g_dp.prog = g_prog;
      prog_uniforms(&g_dp);
      g_xprog = gl_program("transfer", XVS_SRC, XFS_SRC);
-@@ -1972,9 +2885,11 @@ int gl_ge_init(void) {
+@@ -1972,9 +2925,11 @@ int gl_ge_init(void) {
      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)0);
      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)16);
      glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)24);
@@ -1975,7 +2255,7 @@ index 45e5afc..f35f464 100644
      glGenVertexArrays(1, &g_xvao);                        /* attribute-less draws */
      glBindVertexArray(0);
  
-@@ -1991,6 +2906,7 @@ int gl_ge_init(void) {
+@@ -1991,6 +2946,7 @@ int gl_ge_init(void) {
      g_ok = 1;
      psp_gpu_set_backend(&GL_BACKEND);
      psp_mem_set_vram_hook(gl_vram_hook);
@@ -1983,7 +2263,7 @@ index 45e5afc..f35f464 100644
      fprintf(stderr, "gl: rendering on the GPU (%s; %s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
      return 0;
  }
-@@ -2002,6 +2918,11 @@ void gl_ge_report(FILE *out) {
+@@ -2002,6 +2958,11 @@ void gl_ge_report(FILE *out) {
              (unsigned long long)n_draws, (unsigned long long)n_tris, (unsigned long long)n_uploads,
              (unsigned long long)n_readbacks, (unsigned long long)n_tex_decodes,
              (unsigned long long)n_rt_tex, (unsigned long long)n_approx);
@@ -1995,7 +2275,7 @@ index 45e5afc..f35f464 100644
      fprintf(out, "  gl vertex work      %llu draws transformed and lit on the GPU%s\n", (unsigned long long)n_tl_draws,
              g_tlp.prog ? "" : " (unavailable: on the CPU)");
      fprintf(out, "  gl merged draws     %llu merged into the draw before; %llu GL draws for them\n",
-@@ -2019,3 +2940,85 @@ void gl_ge_report(FILE *out) {
+@@ -2019,3 +2980,85 @@ void gl_ge_report(FILE *out) {
      fprintf(out, "  gl present direct   %llu vblanks drawn straight from the render target\n",
              (unsigned long long)n_present_direct);
  }
@@ -2357,23 +2637,45 @@ index 539b81d..3cd6a58 100644
      g_menu.test_ticks = g_test_ticks;
      g_menu.draw_dist = g_draw_dist;
 diff --git a/port/host/menu.c b/port/host/menu.c
-index 14f45b6..d6338ae 100644
+index 14f45b6..93e5258 100644
 --- a/port/host/menu.c
 +++ b/port/host/menu.c
-@@ -22,7 +22,11 @@ void menu_init(menu_state *m, int fps, int show_fps) {
+@@ -21,8 +21,15 @@ void menu_init(menu_state *m, int fps, int show_fps) {
+     m->touch_alpha = TOUCH_ALPHA_DEFAULT;
      postfx_defaults(&m->post);
      m->rs_on = 1;
++    m->cam_dist = MENU_CD_DEFAULT;
++    m->bubble = MENU_BUB_DEFAULT;
      m->gpu_vertex = 1;
 -    m->hidden = MENU_BIT(MENU_TOUCH_COLOR) | MENU_BIT(MENU_TOUCH_ALPHA);   /* the touch host shows them */
 +    m->hidden = MENU_BIT(MENU_TOUCH_COLOR) | MENU_BIT(MENU_TOUCH_ALPHA)    /* the touch host shows them */
 +              | MENU_BIT(MENU_FOG) | MENU_BIT(MENU_ANISO)                 /* the Switch host shows them */
-+              | MENU_BIT(MENU_MIPMAPS) | MENU_BIT(MENU_CUSTOM_TEX);
++              | MENU_BIT(MENU_MIPMAPS) | MENU_BIT(MENU_CUSTOM_TEX)
++              | MENU_BIT(MENU_GAMEPLAY) | MENU_BIT(MENU_CAM_DIST) | MENU_BIT(MENU_MULTI_BOOST) | MENU_BIT(MENU_BUBBLE); /* the Switch host shows them */
 +    m->mipmaps = 1;
 +    m->fog = 1;
  }
  
  static const char *const TOUCH_NAMES[TOUCH_COLORS] = { "DEFAULT", "WHITE", "BLACK", "YELLOW", "CYAN", "PINK" };
-@@ -124,6 +128,9 @@ static int change(menu_state *m, int dir) {
+@@ -98,6 +105,17 @@ uint32_t menu_inputs_from_psp(uint32_t psp, uint8_t ax, uint8_t ay) {
+ 
+ float menu_rs_speed(const menu_state *m) { return 1.0f + 0.25f * (float)m->rs_step; }
+ 
++float menu_cam_dist(const menu_state *m) { return 0.8f + 0.1f * (float)m->cam_dist; }
++int menu_bubble_pct(const menu_state *m) { return 50 + 10 * m->bubble; }
++void menu_set_bubble_pct(menu_state *m, int pct) {
++    const int k = (pct - 45) / 10;
++    m->bubble = k < 0 ? 0 : k >= MENU_BUB_STEPS ? MENU_BUB_STEPS - 1 : k;
++}
++void menu_set_cam_dist(menu_state *m, float f) {
++    const int k = (int)((f - 0.8f) / 0.1f + 0.5f);
++    m->cam_dist = k < 0 ? 0 : k >= MENU_CD_STEPS ? MENU_CD_STEPS - 1 : k;
++}
++
+ int menu_deadzone_pct(const menu_state *m) { return 5 * m->deadzone; }
+ void menu_set_deadzone_pct(menu_state *m, int pct) {
+     const int k = (pct + 2) / 5;
+@@ -124,6 +142,9 @@ static int change(menu_state *m, int dir) {
      case MENU_FPS_COUNTER: m->show_fps = !m->show_fps;      return MFX_SHOW_FPS;
      case MENU_LOAD_MODELS: m->load_models = !m->load_models; return MFX_LOAD_MODELS;
      case MENU_RENDERER:    m->renderer = (m->renderer + 1) % REN_MENU_CHOICES; return MFX_RENDERER;
@@ -2383,7 +2685,7 @@ index 14f45b6..d6338ae 100644
      case MENU_MASTER_VOL: case MENU_MUSIC_VOL: case MENU_SFX_VOL: {
          int *v = &m->vol[m->sel - MENU_MASTER_VOL];
          const int old = *v;
-@@ -139,7 +146,15 @@ static int change(menu_state *m, int dir) {
+@@ -139,7 +160,15 @@ static int change(menu_state *m, int dir) {
      case MENU_RS_ON:       m->rs_on = !m->rs_on; return MFX_RS_ON;
      case MENU_MOUSE_CAM:   m->mouse_cam = !m->mouse_cam; return MFX_MOUSE_CAM;
      case MENU_KEYS_RESET:  return dir == 0 ? MFX_KEYS_RESET : 0;
@@ -2400,34 +2702,109 @@ index 14f45b6..d6338ae 100644
      case MENU_VERTEX_WORK: m->gpu_vertex = !m->gpu_vertex; return MFX_VERTEX;
      case MENU_SCALING:     m->post.scaling = (m->post.scaling + (dir < 0 ? PF_FILTERS - 1 : 1)) % PF_FILTERS; return MFX_POSTFX;
      case MENU_FXAA:        m->post.fxaa = !m->post.fxaa; return MFX_POSTFX;
-@@ -198,6 +213,8 @@ static int change(menu_state *m, int dir) {
+@@ -159,6 +188,7 @@ static int change(menu_state *m, int dir) {
+         else m->post.saturation = m->post.saturation >= POSTFX_SAT_MAX ? 0 : m->post.saturation + 1;
+         return m->post.saturation != old ? MFX_POSTFX : 0;
+     }
++    case MENU_MULTI_BOOST: m->multi_boost = !m->multi_boost; return MFX_MULTI_BOOST;
+     case MENU_TEST_TICKS:  m->test_ticks = !m->test_ticks; return MFX_TESTS;
+     case MENU_TEST_LOGIC:  m->test_logic = !m->test_logic; return MFX_TESTS;
+     case MENU_TOUCH_COLOR:
+@@ -185,6 +215,20 @@ static int change(menu_state *m, int dir) {
+         else              m->deadzone = (m->deadzone + 1) % MENU_DZ_STEPS;
+         return m->deadzone != old ? MFX_DEADZONE : 0;
+     }
++    case MENU_CAM_DIST: {                      /* Left/Right step and stop, Confirm cycles */
++        const int old = m->cam_dist;
++        if (dir < 0)      { if (m->cam_dist > 0) m->cam_dist--; }
++        else if (dir > 0) { if (m->cam_dist < MENU_CD_STEPS - 1) m->cam_dist++; }
++        else              m->cam_dist = (m->cam_dist + 1) % MENU_CD_STEPS;
++        return m->cam_dist != old ? MFX_CAM_DIST : 0;
++    }
++    case MENU_BUBBLE: {                        /* Left/Right step and stop, Confirm cycles */
++        const int old = m->bubble;
++        if (dir < 0)      { if (m->bubble > 0) m->bubble--; }
++        else if (dir > 0) { if (m->bubble < MENU_BUB_STEPS - 1) m->bubble++; }
++        else              m->bubble = (m->bubble + 1) % MENU_BUB_STEPS;
++        return m->bubble != old ? MFX_BUBBLE : 0;
++    }
+     case MENU_RS_SPEED: {
+         const int old = m->rs_step;
+         if (dir < 0)      { if (m->rs_step > 0) m->rs_step--; }
+@@ -198,26 +242,29 @@ static int change(menu_state *m, int dir) {
      }
  }
  
 +int menu_aniso_level(const menu_state *m) { return m->aniso <= 0 ? 1 : 1 << (m->aniso > 4 ? 4 : m->aniso); }
 +
  int menu_page_of(int item) {
-     return item >= MENU_KEY_FIRST ? MENU_PAGE_KEYS : item >= MENU_FRAME_RATE ? MENU_PAGE_GRAPHICS : item >= MENU_TEST_TICKS ? MENU_PAGE_TESTS
+-    return item >= MENU_KEY_FIRST ? MENU_PAGE_KEYS : item >= MENU_FRAME_RATE ? MENU_PAGE_GRAPHICS : item >= MENU_TEST_TICKS ? MENU_PAGE_TESTS
++    return item >= MENU_KEY_FIRST ? MENU_PAGE_KEYS : item >= MENU_FRAME_RATE ? MENU_PAGE_GRAPHICS
++         : item >= MENU_CAM_DIST ? MENU_PAGE_GAMEPLAY : item >= MENU_TEST_TICKS ? MENU_PAGE_TESTS
           : item >= MENU_RS_ON ? MENU_PAGE_CONTROLS : MENU_PAGE_MAIN;
-@@ -498,7 +515,7 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+ }
+ 
+ /* The item that opens a sub-page (where BACK returns to), and the page it is on. */
+ static int page_item(int page) {
+-    return page == MENU_PAGE_TESTS ? MENU_TESTS : page == MENU_PAGE_GRAPHICS ? MENU_GRAPHICS
++    return page == MENU_PAGE_TESTS ? MENU_TESTS : page == MENU_PAGE_GRAPHICS ? MENU_GRAPHICS : page == MENU_PAGE_GAMEPLAY ? MENU_GAMEPLAY
+          : page == MENU_PAGE_KEYS ? MENU_KEYS : MENU_CONTROLS;
+ }
+ static int parent_page(int page) { return page == MENU_PAGE_KEYS ? MENU_PAGE_CONTROLS : MENU_PAGE_MAIN; }
+ 
+ /* The page an item opens, or -1. */
+ static int opens_page(int item) {
+-    return item == MENU_CONTROLS ? MENU_PAGE_CONTROLS : item == MENU_TESTS ? MENU_PAGE_TESTS
++    return item == MENU_CONTROLS ? MENU_PAGE_CONTROLS : item == MENU_TESTS ? MENU_PAGE_TESTS : item == MENU_GAMEPLAY ? MENU_PAGE_GAMEPLAY
+          : item == MENU_GRAPHICS ? MENU_PAGE_GRAPHICS : item == MENU_KEYS ? MENU_PAGE_KEYS : -1;
+ }
+ 
+ static int is_back(int item) {
+-    return item == MENU_CONTROLS_BACK || item == MENU_TESTS_BACK || item == MENU_GRAPHICS_BACK || item == MENU_KEYS_BACK;
++    return item == MENU_CONTROLS_BACK || item == MENU_TESTS_BACK || item == MENU_GAMEPLAY_BACK || item == MENU_GRAPHICS_BACK || item == MENU_KEYS_BACK;
+ }
+ 
+ /* On the page shown, and not left out by this host. */
+@@ -486,19 +533,21 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+     menu_text(img, x0 + 10, y, m->page == MENU_PAGE_CONTROLS ? "SETTINGS > CONTROLS"
+                              : m->page == MENU_PAGE_KEYS ? "SETTINGS > CONTROLS > KEYBOARD/MOUSE"
+                              : m->page == MENU_PAGE_TESTS ? "SETTINGS > TESTS (60 / 120 FPS)"
++                             : m->page == MENU_PAGE_GAMEPLAY ? "SETTINGS > GAMEPLAY"
+                              : m->page == MENU_PAGE_GRAPHICS ? "SETTINGS > GRAPHICS" : "SETTINGS", WHITE);
+     y += CELL_H + 8;
+ 
+     static const char *const NAMES[MENU_ITEMS] = {
+         [MENU_GRAPHICS] = "GRAPHICS", [MENU_MASTER_VOL] = "MASTER VOLUME",
+         [MENU_MUSIC_VOL] = "MUSIC VOLUME", [MENU_SFX_VOL] = "SFX VOLUME", [MENU_ATTENUATION] = "ATTENUATION",
+-        [MENU_FONT] = "FONT", [MENU_CONTROLS] = "CONTROLS", [MENU_TESTS] = "TESTS", [MENU_EXTRACT_MODELS] = "EXTRACT MODELS", [MENU_LOAD_MODELS] = "LOAD MODELS", [MENU_QUIT] = "QUIT GAME", [MENU_CLOSE] = "CLOSE",
+-        [MENU_RS_ON] = "RIGHT STICK", [MENU_RS_SPEED] = "SENSITIVITY", [MENU_DEADZONE] = "STICK DEADZONE",
++        [MENU_FONT] = "FONT", [MENU_CONTROLS] = "CONTROLS", [MENU_GAMEPLAY] = "GAMEPLAY", [MENU_TESTS] = "TESTS", [MENU_EXTRACT_MODELS] = "EXTRACT MODELS", [MENU_LOAD_MODELS] = "LOAD MODELS", [MENU_QUIT] = "QUIT GAME", [MENU_CLOSE] = "CLOSE",
++        [MENU_RS_ON] = "RIGHT STICK", [MENU_RS_SPEED] = "SENSITIVITY", [MENU_CAM_DIST] = "CAMERA DISTANCE", [MENU_DEADZONE] = "STICK DEADZONE",
+         [MENU_MOUSE_CAM] = "MOUSE CAMERA", [MENU_KEYS] = "KEYBOARD/MOUSE", [MENU_SWAP_OC] = "CIRCLE/CROSS",
          [MENU_TOUCH_COLOR] = "TOUCH COLOR", [MENU_TOUCH_ALPHA] = "TOUCH OPACITY", [MENU_CONTROLS_BACK] = "BACK",
          [MENU_TEST_TICKS] = "TICK PACING", [MENU_TEST_LOGIC] = "30 HZ LOGIC", [MENU_TESTS_BACK] = "BACK",
++        [MENU_MULTI_BOOST] = "MULTI ENEMY BOOST", [MENU_BUBBLE] = "CHAT BUBBLE SIZE", [MENU_GAMEPLAY_BACK] = "BACK",
          [MENU_FRAME_RATE] = "FRAME RATE", [MENU_FPS_COUNTER] = "FPS COUNTER", [MENU_RESOLUTION] = "RESOLUTION",
 -        [MENU_RENDERER] = "RENDERER", [MENU_DRAW_DIST] = "DRAW DISTANCE", [MENU_VERTEX_WORK] = "VERTEX WORK", [MENU_SCALING] = "SCALING",
 +        [MENU_RENDERER] = "RENDERER", [MENU_ISCALE] = "INTERNAL RES", [MENU_DRAW_DIST] = "DRAW DISTANCE", [MENU_FOG] = "FOG", [MENU_ANISO] = "ANISOTROPIC", [MENU_MIPMAPS] = "MIPMAPS", [MENU_CUSTOM_TEX] = "CUSTOM TEXTURES", [MENU_VERTEX_WORK] = "VERTEX WORK", [MENU_SCALING] = "SCALING",
          [MENU_FXAA] = "ANTI-ALIASING", [MENU_SHARPEN] = "SHARPEN", [MENU_SCANLINES] = "SCANLINES",
          [MENU_BRIGHTNESS] = "BRIGHTNESS", [MENU_SATURATION] = "SATURATION", [MENU_GRAPHICS_BACK] = "BACK",
          [MENU_KEY_FIRST + KB_UP] = "UP", [MENU_KEY_FIRST + KB_DOWN] = "DOWN", [MENU_KEY_FIRST + KB_LEFT] = "LEFT",
-@@ -517,6 +534,8 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -517,8 +566,12 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
      snprintf(ren, sizeof ren, "< %s >%s", m->renderer == REN_GL ? "OPENGL" : "D3D11", m->renderer != m->renderer_now ? " RESTART" : "");
      char res[24];
      snprintf(res, sizeof res, "< %s >", menu_res_name(m->res));
+-    char rs[24];
 +    char isc[40];                                       /* the change applies at the next start */
 +    snprintf(isc, sizeof isc, "< %dX >%s", m->iscale, m->iscale != m->iscale_now ? " NEXT LAUNCH" : "");
-     char rs[24];
++    char rs[24], cd[24], bub[16];
++    snprintf(bub, sizeof bub, "< %d%% >", menu_bubble_pct(m));
      snprintf(rs, sizeof rs, "< %.2fX >", (double)menu_rs_speed(m));
++    snprintf(cd, sizeof cd, "< %.1fX >", (double)menu_cam_dist(m));
      char font[32];
-@@ -541,7 +560,11 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+     if (m->font_n > 1) snprintf(font, sizeof font, "< %.18s >", m->font_name);
+     else snprintf(font, sizeof font, "%.24s", m->font_name[0] ? m->font_name : "NONE");
+@@ -541,7 +594,11 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
          menu_text(img, x0 + 22, y, NAMES[i], col);
          const char *v = i == MENU_FRAME_RATE ? (m->fps == 120 ? "< 120 FPS >" : m->fps == 60 ? "< 60 FPS >" : "< 30 FPS >")
                        : i == MENU_FPS_COUNTER ? (m->show_fps ? "< ON >" : "< OFF >")
@@ -2440,29 +2817,70 @@ index 14f45b6..d6338ae 100644
                        : i == MENU_VERTEX_WORK ? (m->gpu_vertex ? "< GPU >" : "< CPU >")
                        : i == MENU_EXTRACT_MODELS ? m->model_note
                        : i == MENU_LOAD_MODELS ? (m->load_models ? "< ON >" : "< OFF >")
-@@ -555,7 +578,7 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -549,13 +606,14 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+                       : i == MENU_SHARPEN ? sharpen : i == MENU_SCANLINES ? scanlines
+                       : i == MENU_BRIGHTNESS ? bright : i == MENU_SATURATION ? satur
+                       : i == MENU_GRAPHICS ? ">"
++                      : i == MENU_MULTI_BOOST ? (m->multi_boost ? "< ON >" : "< OFF >")
+                       : i == MENU_TEST_TICKS ? (m->test_ticks ? "< ON >" : "< OFF >")
+                       : i == MENU_TEST_LOGIC ? (m->test_logic ? "< ON >" : "< OFF >")
+-                      : i == MENU_RS_ON ? (m->rs_on ? "< ON >" : "< OFF >") : i == MENU_CONTROLS || i == MENU_TESTS || i == MENU_KEYS ? ">"
++                      : i == MENU_RS_ON ? (m->rs_on ? "< ON >" : "< OFF >") : i == MENU_CONTROLS || i == MENU_TESTS || i == MENU_KEYS || i == MENU_GAMEPLAY ? ">"
                        : i == m->key_wait ? "PRESS A KEY..."
                        : is_binding(i) ? (m->key_name[i - MENU_KEY_FIRST][0] ? m->key_name[i - MENU_KEY_FIRST] : "NONE")
-                       : i == MENU_RS_SPEED ? rs
+-                      : i == MENU_RS_SPEED ? rs
 -                      : i == MENU_RESOLUTION ? res : i == MENU_RENDERER ? ren
++                      : i == MENU_RS_SPEED ? rs : i == MENU_CAM_DIST ? cd : i == MENU_BUBBLE ? bub
 +                      : i == MENU_RESOLUTION ? res : i == MENU_RENDERER ? ren : i == MENU_ISCALE ? isc
                        : i >= MENU_MASTER_VOL && i <= MENU_SFX_VOL ? vol[i - MENU_MASTER_VOL]
                        : i == MENU_ATTENUATION ? att : i == MENU_FONT ? font
                        : i == MENU_SWAP_OC ? (m->swap_oc ? "< SWAPPED >" : "< NORMAL >")
 diff --git a/port/host/menu.h b/port/host/menu.h
-index 6dc5c07..488e249 100644
+index 6dc5c07..19306e0 100644
 --- a/port/host/menu.h
 +++ b/port/host/menu.h
-@@ -30,7 +30,7 @@ enum { MENU_GRAPHICS,
-        MENU_MASTER_VOL, MENU_MUSIC_VOL, MENU_SFX_VOL, MENU_ATTENUATION, MENU_FONT, MENU_CONTROLS, MENU_TESTS, MENU_EXTRACT_MODELS, MENU_LOAD_MODELS, MENU_QUIT, MENU_CLOSE,
+@@ -27,14 +27,15 @@ enum {
+  * GRAPHICS pages (opened from their items; BACK, or Cross, returns to the
+  * main page), then KEYBOARD (opened from CONTROLS, and back to it). */
+ enum { MENU_GRAPHICS,
+-       MENU_MASTER_VOL, MENU_MUSIC_VOL, MENU_SFX_VOL, MENU_ATTENUATION, MENU_FONT, MENU_CONTROLS, MENU_TESTS, MENU_EXTRACT_MODELS, MENU_LOAD_MODELS, MENU_QUIT, MENU_CLOSE,
++       MENU_MASTER_VOL, MENU_MUSIC_VOL, MENU_SFX_VOL, MENU_ATTENUATION, MENU_FONT, MENU_CONTROLS, MENU_GAMEPLAY, MENU_TESTS, MENU_EXTRACT_MODELS, MENU_LOAD_MODELS, MENU_QUIT, MENU_CLOSE,
         MENU_RS_ON, MENU_RS_SPEED, MENU_DEADZONE, MENU_MOUSE_CAM, MENU_KEYS, MENU_SWAP_OC, MENU_TOUCH_COLOR, MENU_TOUCH_ALPHA, MENU_CONTROLS_BACK,
         MENU_TEST_TICKS, MENU_TEST_LOGIC, MENU_TESTS_BACK,
 -       MENU_FRAME_RATE, MENU_FPS_COUNTER, MENU_RESOLUTION, MENU_RENDERER, MENU_DRAW_DIST, MENU_VERTEX_WORK,
++       MENU_CAM_DIST, MENU_MULTI_BOOST, MENU_BUBBLE, MENU_GAMEPLAY_BACK,
 +       MENU_FRAME_RATE, MENU_FPS_COUNTER, MENU_RESOLUTION, MENU_RENDERER, MENU_ISCALE, MENU_DRAW_DIST, MENU_FOG, MENU_ANISO, MENU_MIPMAPS, MENU_CUSTOM_TEX, MENU_VERTEX_WORK,
         MENU_SCALING, MENU_FXAA, MENU_SHARPEN, MENU_SCANLINES, MENU_BRIGHTNESS, MENU_SATURATION, MENU_GRAPHICS_BACK,
         MENU_KEY_FIRST, MENU_KEYS_RESET = MENU_KEY_FIRST + 16, MENU_KEYS_BACK,
         MENU_ITEMS };
-@@ -86,7 +86,9 @@ enum {
+-enum { MENU_PAGE_MAIN, MENU_PAGE_CONTROLS, MENU_PAGE_TESTS, MENU_PAGE_GRAPHICS, MENU_PAGE_KEYS };
++enum { MENU_PAGE_MAIN, MENU_PAGE_CONTROLS, MENU_PAGE_TESTS, MENU_PAGE_GRAPHICS, MENU_PAGE_KEYS, MENU_PAGE_GAMEPLAY };
+ 
+ /* KEYBOARD/MOUSE: the PSP controls a key or mouse button can be bound to, in
+  * the page's order (item MENU_KEY_FIRST + KB_*). The mouse's movement is not
+@@ -42,7 +43,7 @@ enum { MENU_PAGE_MAIN, MENU_PAGE_CONTROLS, MENU_PAGE_TESTS, MENU_PAGE_GRAPHICS,
+ enum { KB_UP, KB_DOWN, KB_LEFT, KB_RIGHT, KB_TRIANGLE, KB_CIRCLE, KB_CROSS, KB_SQUARE, KB_L, KB_R,
+        KB_START, KB_SELECT, KB_STICK_UP, KB_STICK_DOWN, KB_STICK_LEFT, KB_STICK_RIGHT, KB_N };
+ int menu_page_of(int item);                      /* MENU_PAGE_* */
+-#define MENU_BIT(i) (1ull << (i))
++#define MENU_BIT(i) ((i) < 64 ? 1ull << (i) : 0ull)   /* rows past 63 (KEYS BACK) cannot be hidden */
+ 
+ /* Touch controls (the SDL host): colour presets and opacity in tenths. */
+ enum { TOUCH_DEFAULT, TOUCH_WHITE, TOUCH_BLACK, TOUCH_YELLOW, TOUCH_CYAN, TOUCH_PINK, TOUCH_COLORS };
+@@ -76,6 +77,12 @@ int  menu_ren_parse(const char *s);                  /* "d3d11" / "opengl" / "gl
+ 
+ /* Right-stick camera sensitivity: 1.00x .. 2.00x in 0.25 steps. */
+ #define MENU_RS_STEPS 5
++/* Camera distance: the game's follow-camera distances times 0.80x .. 1.50x
++ * in 0.10 steps (host/camera.c); 1.00x is the game's own. */
++#define MENU_CD_STEPS   8
++#define MENU_CD_DEFAULT 2
++#define MENU_BUB_STEPS  6           /* CHAT BUBBLE SIZE: 50% + 10% each */
++#define MENU_BUB_DEFAULT 5          /* 100%: the game's own */
+ /* Controller stick dead zone: DEFAULT (the game's own), then 5% .. 30%. */
+ #define MENU_DZ_STEPS 7
+ 
+@@ -86,9 +93,13 @@ enum {
      MFX_FPS_CHANGED = 1 << 2,   /* fps is the new frame-rate choice */
      MFX_SHOW_FPS    = 1 << 3,   /* show_fps changed */
      MFX_RS_SPEED    = 1 << 4,   /* rs_step changed: menu_rs_speed() */
@@ -2470,10 +2888,15 @@ index 6dc5c07..488e249 100644
 +    MFX_MIPMAPS     = 1 << 5,   /* mipmaps changed (gl_ge_set_mipmaps) */
 +    MFX_RES_CHANGED = 1 << 6,
 +    MFX_CUSTOM_TEX  = 1 << 7,   /* custom_tex changed: texture packs used, or not (gl_ge_set_custom_textures) */   /* res changed: resize the window / go fullscreen */
++    MFX_MULTI_BOOST = 1 << 8,   /* multi_boost changed: Multi Mode's enemy HP boost in solo Multi Mode (multimode_set_boost) */
      MFX_RENDERER    = 1 << 9,   /* renderer changed: save it (used from the next start) */
-     MFX_AUDIO       = 1 << 10,  /* a volume or the attenuation changed: apply and save */
+-    MFX_AUDIO       = 1 << 10,  /* a volume or the attenuation changed: apply and save */
++    MFX_AUDIO       = 1 << 10,
++    MFX_CAM_DIST    = 1 << 11,  /* cam_dist changed: menu_cam_dist() (camera_set_distance) */  /* a volume or the attenuation changed: apply and save */
      MFX_FONT        = 1 << 12,  /* font changed: the caller applies it and sets font_name */
-@@ -104,7 +106,10 @@ enum {
+     MFX_SWAP_OC     = 1 << 13,  /* swap_oc changed: Circle and Cross exchanged (keys and controllers) */
+     MFX_TOUCH       = 1 << 14,  /* touch_color or touch_alpha changed */
+@@ -104,7 +115,11 @@ enum {
      MFX_MOUSE_CAM   = 1 << 24,  /* mouse_cam changed: the mouse turns the camera, or not */
      MFX_KEY_WAIT    = 1 << 25,  /* a KEYBOARD row chosen: key_wait is set; the caller binds the next key
                                     (menu_key_done), Escape cancels */
@@ -2481,11 +2904,20 @@ index 6dc5c07..488e249 100644
 +    MFX_KEYS_RESET  = 1 << 26,
 +    MFX_FOG         = 1 << 28,  /* fog changed: the game's fog drawn, or not */
 +    MFX_ANISO       = 1 << 29,  /* aniso changed: anisotropic texture filtering (menu_aniso_level) */
++    MFX_BUBBLE      = 1 << 30,  /* bubble changed: menu_bubble_pct() (bubble_set_scale) */
 +    MFX_ISCALE      = 1 << 27,  /* iscale changed: save it (the internal resolution, from the next start) */  /* KEYBOARD > DEFAULT KEYS: the caller restores the bindings and key_name */
  };
  
  typedef struct {
-@@ -119,7 +124,12 @@ typedef struct {
+@@ -114,12 +129,20 @@ typedef struct {
+     int      fps;          /* 30, 60 or 120 */
+     int      show_fps;     /* the FPS counter */
+     int      rs_step;      /* right-stick sensitivity, 0..MENU_RS_STEPS-1 (1.00x + 0.25x each) */
++    int      multi_boost;  /* GAMEPLAY > MULTI MODE HP BOOST: Multi Mode's x2-2.5 enemy HP in solo Multi Mode */
++    int      bubble;       /* CHAT BUBBLE SIZE: 0..MENU_BUB_STEPS-1 (50% + 10% each; MENU_BUB_DEFAULT = 100%) */
++    int      cam_dist;     /* CAMERA DISTANCE: 0..MENU_CD_STEPS-1 (0.80x + 0.10x each; MENU_CD_DEFAULT = 1.00x) */
+     int      rs_on;        /* the right stick turns the camera (off: it does nothing) */
+     int      deadzone;     /* STICK DEADZONE: 0..MENU_DZ_STEPS-1 (0: the game's own, else 5% each) */
      int      mouse_cam;    /* MOUSE CAMERA: the mouse turns the camera (the cursor held in the window) */
      int      key_wait;     /* KEYBOARD: the row waiting for a key (MENU_KEY_FIRST + KB_*), 0 = none */
      char     key_name[KB_N][16]; /* the keys bound, shown; set by the caller ("" = none) */
@@ -2499,7 +2931,7 @@ index 6dc5c07..488e249 100644
      int      gpu_vertex;   /* VERTEX WORK: 3D vertices transformed and lit on the GPU (1) or the CPU */
      postfx   post;         /* GRAPHICS: scaling, FXAA, sharpen, scanlines, brightness, saturation */
      int      test_ticks;   /* TESTS > TICK PACING: the game's 1/60 s ticks paced as at 30 at 60 too (always above 60) */
-@@ -127,6 +137,8 @@ typedef struct {
+@@ -127,6 +150,8 @@ typedef struct {
      int      res;          /* RES_*: output resolution */
      int      renderer;     /* REN_D3D11 / REN_GL: the saved choice */
      int      renderer_now; /* REN_*: the renderer running now (set by the caller) */
@@ -2508,7 +2940,7 @@ index 6dc5c07..488e249 100644
      int      vol[VOL_N];   /* 0..VOL_STEPS, tenths */
      int      att;          /* ATT_* */
      int      font;         /* the game's text font, 0..font_n-1; the caller's list (system, PSP, fonts/) */
-@@ -145,6 +157,7 @@ typedef struct {
+@@ -145,10 +170,15 @@ typedef struct {
  } menu_state;
  
  void menu_init(menu_state *m, int fps, int show_fps);
@@ -2516,6 +2948,261 @@ index 6dc5c07..488e249 100644
  
  /* Right-stick sensitivity as a multiplier (1.00..2.00), and setting it from
   * one (rounded to the nearest step, clamped). */
+ float menu_rs_speed(const menu_state *m);
++float menu_cam_dist(const menu_state *m);              /* 0.80 .. 1.50 */
++void  menu_set_cam_dist(menu_state *m, float f);
++int   menu_bubble_pct(const menu_state *m);               /* 50 .. 100 */
++void  menu_set_bubble_pct(menu_state *m, int pct);
+ int   menu_deadzone_pct(const menu_state *m);    /* 0 (DEFAULT) or 5..30 */
+ void  menu_set_deadzone_pct(menu_state *m, int pct);
+ void  menu_set_rs_speed(menu_state *m, float speed);
+diff --git a/port/host/multimode.c b/port/host/multimode.c
+new file mode 100644
+index 0000000..66adac4
+--- /dev/null
++++ b/port/host/multimode.c
+@@ -0,0 +1,91 @@
++/* Multi Mode on your own: Internet-Multi Mode missions.
++ *
++ * With multi_mode=solo the game runs Multi Mode with no other players (the
++ * psprecomp solo ad hoc layer). Some missions are marked Internet-Multi Mode
++ * only: their quest script asks "is this Internet-Multi?" through two script
++ * functions and, told no, shows "This mission is Internet-Multi Mode only"
++ * and ends the mission. Both functions read the game's network mode
++ * (0x08A62D64 returns the word at 0x08ED59D4: 1 = ad hoc Multi Mode,
++ * 2 = Internet-Multi) and push the answer with 0x08D341AC:
++ *
++ *   0x08957690  system.is_infra_mode  -> 0x08ACFB4C: a party exists and mode == 2
++ *   0x08957704  infra.is_infra_mode   -> mode == 2
++ *
++ * In solo Multi Mode both answer yes. The mode word itself is not changed,
++ * so every other infra function (web events, account status, matching
++ * counter, user number) still sees Multi Mode and takes its offline path,
++ * and nothing tries to reach SEGA's servers.
++ *
++ * Enemy stats: 0x088277A8 (EnemyParam, enemy a0, a2 = row) scales a new
++ * enemy for Multi Mode (the word at 0x08ED8FE8 == 1): row 0 of the table at
++ * 0x08E00108 gives HP x2.5 and the other stats x1.0-1.1, row 1 HP x2.0 and
++ * x1.01-1.1; single play leaves them as they are. With nobody else in the
++ * party that only makes solo Multi Mode harder than single play, so unless
++ * multi_enemy_boost=on the scaling is skipped there. */
++
++#include "multimode.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/mem.h>
++
++#include <stdio.h>
++#include <string.h>
++
++#define FN_SYS_IS_INFRA    0x08957690u
++#define FN_INFRA_IS_INFRA  0x08957704u
++#define FN_PARTY_EXISTS    0x08ACFB3Cu
++#define FN_SCRIPT_PUSH     0x08D341ACu
++#define NET_MODE           0x08ED59D4u
++#define PARTY_ARG          (0x08EE0000u - 28696u)
++#define MODE_ADHOC         1u
++#define FN_ENEMY_MULTI     0x088277A8u
++#define MULTI_WORD         0x08ED8FE8u
++
++static int g_on, g_boost;
++static unsigned g_skipped;
++static unsigned g_answered;
++
++static int solo_multi(void) { return g_on && psp_read32(NET_MODE) == MODE_ADHOC; }
++
++static void push(uint32_t v) {
++    psp_cpu.r[4] = v;
++    psp_dispatch(FN_SCRIPT_PUSH);
++}
++
++static void note(const char *fn) {
++    if (g_answered++ < 20) fprintf(stderr, "multi mode: %s asked in solo Multi Mode -- answered yes\n", fn);
++}
++
++static void hook_sys_is_infra(void (*original)(void)) {
++    if (!solo_multi()) { original(); return; }
++    psp_cpu.r[4] = PARTY_ARG;
++    psp_dispatch(FN_PARTY_EXISTS);
++    const uint32_t party = psp_cpu.r[2] != 0;
++    note("system.is_infra_mode");
++    push(party);
++}
++
++static void hook_infra_is_infra(void (*original)(void)) {
++    if (!solo_multi()) { original(); return; }
++    note("infra.is_infra_mode");
++    push(1);
++}
++
++static void hook_enemy_multi(void (*original)(void)) {
++    if (g_on && !g_boost && psp_read32(MULTI_WORD) == 1) {
++        if (g_skipped++ == 0) fprintf(stderr, "multi mode: enemies keep single-play stats (no Multi Mode HP x2.5 boost)\n");
++        return;
++    }
++    original();
++}
++
++void multimode_set_boost(int on) { g_boost = on != 0; }
++
++void multimode_init(int solo, int enemy_boost) {
++    g_on = solo != 0;
++    g_boost = enemy_boost != 0;
++    psp_hook_set(FN_ENEMY_MULTI, hook_enemy_multi);
++    psp_hook_set(FN_SYS_IS_INFRA, hook_sys_is_infra);
++    psp_hook_set(FN_INFRA_IS_INFRA, hook_infra_is_infra);
++}
+diff --git a/port/host/multimode.h b/port/host/multimode.h
+new file mode 100644
+index 0000000..8af1a01
+--- /dev/null
++++ b/port/host/multimode.h
+@@ -0,0 +1,6 @@
++/* Internet-Multi Mode only missions in solo Multi Mode (host/multimode.c). */
++#ifndef PSP2I_MULTIMODE_H
++#define PSP2I_MULTIMODE_H
++void multimode_init(int solo, int enemy_boost);
++void multimode_set_boost(int on);   /* Multi Mode's enemy HP boost in solo Multi Mode */
++#endif
+diff --git a/port/host/palette_nav.c b/port/host/palette_nav.c
+new file mode 100644
+index 0000000..ae1d6dd
+--- /dev/null
++++ b/port/host/palette_nav.c
+@@ -0,0 +1,102 @@
++/* The action palette on four buttons: L left, R right, ZL up, ZR down.
++ *
++ * The palette (the object at +132 of the HUD's input handler 0x089E8090) has
++ * three parts side by side: +200 says which is shown -- 1 the left one, 0 the
++ * middle, 2 the right -- and each has a current row (+184 / +188 / +192,
++ * wrapping at +208 / +212 / +216). Every move goes through one of four
++ * routines:
++ *
++ *   0x089E15C8  previous row        0x089E1494  next row
++ *   0x089E1708  move left (middle -> left, right -> middle)
++ *   0x089E186C  move right (middle -> right, left -> middle)
++ *
++ * and the game reaches them from L and R in ways that mix the directions:
++ * the quick taps (0x089E1C58 / 0x089E1CBC: L the next row, or left on the
++ * right part; R right, or the next row on the right part) and, with the
++ * palette held open, its own mapping of the buttons (0x089E8090).
++ *
++ * So the four routines are hooked: when one runs right after a trigger was
++ * pressed (or released after a press that moved nothing: a tap) -- the
++ * host's g_pal_btn, kept for a few frames -- the
++ * trigger decides the move instead -- L left and R right, both wrapping at
++ * the ends (two steps through the middle), ZL the previous row, ZR the next
++ * -- and the trigger counts as used. (Part 1 sits on the screen's right:
++ * 0x089E1708 is a move the way R points, 0x089E186C the way L points, as
++ * tested on the Switch.) Moves with no trigger behind them (the
++ * D-pad on the open palette, anything internal) run as the game made them.
++ * ZL and ZR still reach the game as L and R, so they open and work the
++ * palette wherever L and R do. */
++
++#include "palette_nav.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/mem.h>
++
++#include <stdio.h>
++
++#define FN_PAL_ROW_PREV  0x089E15C8u
++#define FN_PAL_ROW_NEXT  0x089E1494u
++#define FN_PAL_LEFT      0x089E1708u
++#define FN_PAL_RIGHT     0x089E186Cu
++#define PAL_SIDE         200u          /* 1 left, 0 middle, 2 right */
++
++enum { SIDE_MIDDLE = 0, SIDE_LEFT = 1, SIDE_RIGHT = 2 };
++
++volatile int g_pal_btn, g_pal_ttl, g_pal_used;
++static int g_inner;
++static unsigned g_noted;
++
++static void call(uint32_t pal, uint32_t fn) {
++    psp_cpu.r[4] = pal;
++    psp_dispatch(fn);
++}
++
++static void note(int btn, uint32_t fn, uint32_t pal, uint32_t side0) {
++    static const char *const NAME[] = { "", "L -> left", "R -> right", "ZL -> row up", "ZR -> row down" };
++    if (g_noted >= 40) return;
++    g_noted++;
++    fprintf(stderr, "palette: %s (game asked for %08X; side %u -> %u, rows %u/%u/%u)\n", NAME[btn], (unsigned)fn,
++            (unsigned)side0, (unsigned)psp_read32(pal + PAL_SIDE),
++            (unsigned)psp_read32(pal + 184), (unsigned)psp_read32(pal + 188), (unsigned)psp_read32(pal + 192));
++}
++
++static void move(int btn, uint32_t pal) {
++    const uint32_t side = psp_read32(pal + PAL_SIDE);
++    switch (btn) {
++    case PAL_BTN_R:                            /* on screen, 0x089E1708 slides the palette the way R points */
++        if (side == SIDE_LEFT) { call(pal, FN_PAL_RIGHT); call(pal, FN_PAL_RIGHT); }   /* wrap: two steps the other way */
++        else call(pal, FN_PAL_LEFT);
++        break;
++    case PAL_BTN_L:
++        if (side == SIDE_RIGHT) { call(pal, FN_PAL_LEFT); call(pal, FN_PAL_LEFT); }    /* wrap */
++        else call(pal, FN_PAL_RIGHT);
++        break;
++    case PAL_BTN_ZL: call(pal, FN_PAL_ROW_PREV); break;
++    case PAL_BTN_ZR: call(pal, FN_PAL_ROW_NEXT); break;
++    }
++}
++
++static void routed(void (*original)(void), uint32_t fn) {
++    const int btn = g_pal_btn;
++    if (g_inner || btn == PAL_BTN_NONE) { original(); return; }
++    g_pal_btn = PAL_BTN_NONE;                  /* used: one move per press (not again on its release) */
++    g_pal_used = 1;
++    const uint32_t pal = psp_cpu.r[4], side = psp_read32(pal + PAL_SIDE);
++    g_inner = 1;
++    move(btn, pal);
++    g_inner = 0;
++    note(btn, fn, pal, side);
++}
++
++static void hook_prev(void (*o)(void))  { routed(o, FN_PAL_ROW_PREV); }
++static void hook_next(void (*o)(void))  { routed(o, FN_PAL_ROW_NEXT); }
++static void hook_left(void (*o)(void))  { routed(o, FN_PAL_LEFT); }
++static void hook_right(void (*o)(void)) { routed(o, FN_PAL_RIGHT); }
++
++void palette_nav_init(void) {
++    psp_hook_set(FN_PAL_ROW_PREV, hook_prev);
++    psp_hook_set(FN_PAL_ROW_NEXT, hook_next);
++    psp_hook_set(FN_PAL_LEFT, hook_left);
++    psp_hook_set(FN_PAL_RIGHT, hook_right);
++}
+diff --git a/port/host/palette_nav.h b/port/host/palette_nav.h
+new file mode 100644
+index 0000000..707ee5b
+--- /dev/null
++++ b/port/host/palette_nav.h
+@@ -0,0 +1,11 @@
++#ifndef PSP2I_PALETTE_NAV_H
++#define PSP2I_PALETTE_NAV_H
++
++/* The trigger last pressed or released (set by the input code, with a few
++ * polls to live in g_pal_ttl): it decides the palette's next move. */
++enum { PAL_BTN_NONE, PAL_BTN_L, PAL_BTN_R, PAL_BTN_ZL, PAL_BTN_ZR };
++extern volatile int g_pal_btn, g_pal_ttl, g_pal_used;   /* used: the press made its move */
++
++void palette_nav_init(void);
++
++#endif
+diff --git a/port/host/sdl_main.c b/port/host/sdl_main.c
+index 57a73a2..cf9d37e 100644
+--- a/port/host/sdl_main.c
++++ b/port/host/sdl_main.c
+@@ -908,7 +908,7 @@ int main(int argc, char **argv) {
+     /* the settings menu, with psp2i.ini's choices; what this host cannot do is left out */
+     menu_init(&g_menu, fps, g_fps_on);
+     g_menu.hidden = MENU_BIT(MENU_RESOLUTION) | MENU_BIT(MENU_RENDERER)
+-                  | MENU_BIT(MENU_ATTENUATION) | MENU_BIT(MENU_FONT) | MENU_BIT(MENU_TESTS) | MENU_BIT(MENU_QUIT) | MENU_BIT(MENU_EXTRACT_MODELS) | MENU_BIT(MENU_LOAD_MODELS) | MENU_BIT(MENU_DEADZONE) | MENU_BIT(MENU_MOUSE_CAM) | MENU_BIT(MENU_KEYS) | MENU_BIT(MENU_DRAW_DIST) | MENU_BIT(MENU_VERTEX_WORK)
++                  | MENU_BIT(MENU_ATTENUATION) | MENU_BIT(MENU_FONT) | MENU_BIT(MENU_TESTS) | MENU_BIT(MENU_QUIT) | MENU_BIT(MENU_EXTRACT_MODELS) | MENU_BIT(MENU_LOAD_MODELS) | MENU_BIT(MENU_DEADZONE) | MENU_BIT(MENU_GAMEPLAY) | MENU_BIT(MENU_CAM_DIST) | MENU_BIT(MENU_MULTI_BOOST) | MENU_BIT(MENU_BUBBLE) | MENU_BIT(MENU_MOUSE_CAM) | MENU_BIT(MENU_KEYS) | MENU_BIT(MENU_DRAW_DIST) | MENU_BIT(MENU_VERTEX_WORK)
+                   | MENU_BIT(MENU_SCALING) | MENU_BIT(MENU_FXAA) | MENU_BIT(MENU_SHARPEN) | MENU_BIT(MENU_SCANLINES)
+                   | MENU_BIT(MENU_BRIGHTNESS) | MENU_BIT(MENU_SATURATION);   /* post-processing: Windows for now */
+ #ifndef SDL_PLATFORM_ANDROID
 diff --git a/port/host/texpack.c b/port/host/texpack.c
 new file mode 100644
 index 0000000..5d61aae
@@ -2979,7 +3666,7 @@ index 0000000..92ca25e
 +icon_local.jpg
 diff --git a/port/switch2/Makefile b/port/switch2/Makefile
 new file mode 100644
-index 0000000..1310b0b
+index 0000000..3d73ac8
 --- /dev/null
 +++ b/port/switch2/Makefile
 @@ -0,0 +1,118 @@
@@ -2998,7 +3685,7 @@ index 0000000..1310b0b
 +AT3       ?= ../atrac_dll/at3_standalone
 +GEN_OBJ   ?=
 +BUILD_NUM ?= 0
-+VERSION   ?= 0.9.5
++VERSION   ?= 0.9.8
 +
 +TARGET    := psp2i
 +APP_TITLE := Phantasy Star Portable 2 Infinity (Switch 2 Port)
@@ -3024,7 +3711,7 @@ index 0000000..1310b0b
 +LIBS    := -L$(PORTLIBS2)/lib -L$(PORTLIBS)/lib -L$(LIBNX)/lib -lEGL -lz -lnx -lm
 +
 +RUNTIME := $(wildcard $(PSPRECOMP)/src/*.c) $(wildcard $(PSPRECOMP)/src/hle/*.c)
-+HOST    := switch_main.c ../host/gl_ge.c ../host/gl_load.c ../host/camera.c ../host/framerate.c ../host/fastpaths.c \
++HOST    := switch_main.c net_probe.c ../host/multimode.c ../host/palette_nav.c ../host/bubble.c ../host/gl_ge.c ../host/gl_load.c ../host/camera.c ../host/framerate.c ../host/fastpaths.c \
 +           ../host/menu.c ../host/postfx.c ../host/atrac_at3.c ../host/h264_static.c ../host/texpack.c
 +AT3SRC  := $(addprefix $(AT3)/,atrac.cpp atrac3.cpp atrac3plus.cpp atrac3plusdec.cpp atrac3plusdsp.cpp \
 +           get_bits.cpp compat.cpp fft.cpp mem.cpp) ../atrac_dll/at3_export.cpp
@@ -4109,12 +4796,123 @@ index 0000000..3b4cdb8
 +
 +if __name__ == "__main__":
 +    main(sys.argv[1], sys.argv[2])
+diff --git a/port/switch2/net_probe.c b/port/switch2/net_probe.c
+new file mode 100644
+index 0000000..a19173b
+--- /dev/null
++++ b/port/switch2/net_probe.c
+@@ -0,0 +1,105 @@
++/* Network probe (test builds only, PSP2I_NET_PROBE): can kaiHEN homebrew
++ * reach the internet? Runs once at boot on the main thread and writes each
++ * step to the log: socket service, nifm status and address, DNS, TCP connects
++ * to the PSP2i Wiki ad hoc server and a public ad hoc server, a plain web
++ * host, and a UDP bind. Every step has a short timeout. */
++
++#ifdef PSP2I_NET_PROBE
++
++#include <switch.h>
++
++#include <arpa/inet.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <netdb.h>
++#include <netinet/in.h>
++#include <poll.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <unistd.h>
++
++static int resolve(const char *host, struct in_addr *out) {
++    struct addrinfo hints, *res = NULL;
++    memset(&hints, 0, sizeof hints);
++    hints.ai_family = AF_INET;
++    hints.ai_socktype = SOCK_STREAM;
++    u64 t0 = armGetSystemTick();
++    int r = getaddrinfo(host, NULL, &hints, &res);
++    u64 ms = armTicksToNs(armGetSystemTick() - t0) / 1000000;
++    if (r != 0 || !res) {
++        fprintf(stderr, "netprobe: dns %s failed (%d, errno %d) after %llu ms\n", host, r, errno, (unsigned long long)ms);
++        return 0;
++    }
++    *out = ((struct sockaddr_in *)res->ai_addr)->sin_addr;
++    fprintf(stderr, "netprobe: dns %s -> %s (%llu ms)\n", host, inet_ntoa(*out), (unsigned long long)ms);
++    freeaddrinfo(res);
++    return 1;
++}
++
++static void tcp_try(const char *host, int port) {
++    struct in_addr a;
++    if (!resolve(host, &a)) return;
++    int s = socket(AF_INET, SOCK_STREAM, 0);
++    if (s < 0) { fprintf(stderr, "netprobe: tcp socket failed (errno %d)\n", errno); return; }
++    fcntl(s, F_SETFL, fcntl(s, F_GETFL, 0) | O_NONBLOCK);
++    struct sockaddr_in sa;
++    memset(&sa, 0, sizeof sa);
++    sa.sin_family = AF_INET;
++    sa.sin_port = htons(port);
++    sa.sin_addr = a;
++    u64 t0 = armGetSystemTick();
++    int r = connect(s, (struct sockaddr *)&sa, sizeof sa);
++    int ok = r == 0;
++    if (!ok && (errno == EINPROGRESS || errno == EAGAIN)) {
++        struct pollfd p = { s, POLLOUT, 0 };
++        if (poll(&p, 1, 4000) == 1) {
++            int err = 0; socklen_t len = sizeof err;
++            getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len);
++            ok = err == 0;
++            if (!ok) errno = err;
++        } else errno = ETIMEDOUT;
++    }
++    u64 ms = armTicksToNs(armGetSystemTick() - t0) / 1000000;
++    if (ok) fprintf(stderr, "netprobe: tcp %s:%d connected (%llu ms)\n", host, port, (unsigned long long)ms);
++    else fprintf(stderr, "netprobe: tcp %s:%d failed (errno %d) after %llu ms\n", host, port, errno, (unsigned long long)ms);
++    close(s);
++}
++
++void net_probe(void) {
++    fprintf(stderr, "netprobe: start\n");
++    Result rc = nifmInitialize(NifmServiceType_User);
++    fprintf(stderr, "netprobe: nifm init 0x%x\n", rc);
++    if (R_SUCCEEDED(rc)) {
++        NifmInternetConnectionType type = 0; u32 strength = 0; NifmInternetConnectionStatus st = 0;
++        rc = nifmGetInternetConnectionStatus(&type, &strength, &st);
++        fprintf(stderr, "netprobe: nifm status 0x%x type %d strength %u status %d (4 = connected)\n", rc, type, strength, st);
++        u32 ip = 0;
++        rc = nifmGetCurrentIpAddress(&ip);
++        struct in_addr a; a.s_addr = ip;
++        fprintf(stderr, "netprobe: nifm ip 0x%x %s\n", rc, inet_ntoa(a));
++    }
++    rc = socketInitializeDefault();
++    fprintf(stderr, "netprobe: socket init 0x%x\n", rc);
++    if (R_FAILED(rc)) { fprintf(stderr, "netprobe: end (no socket service)\n"); return; }
++
++    tcp_try("psp2i.wiki", 27312);
++    tcp_try("adhoc.gamesnexus.ovh", 27312);
++    tcp_try("example.com", 80);
++
++    int u = socket(AF_INET, SOCK_DGRAM, 0);
++    if (u >= 0) {
++        struct sockaddr_in sa;
++        memset(&sa, 0, sizeof sa);
++        sa.sin_family = AF_INET;
++        sa.sin_port = htons(10312);
++        int r = bind(u, (struct sockaddr *)&sa, sizeof sa);
++        fprintf(stderr, "netprobe: udp bind :10312 %s (errno %d)\n", r == 0 ? "ok" : "failed", r == 0 ? 0 : errno);
++        close(u);
++    } else fprintf(stderr, "netprobe: udp socket failed (errno %d)\n", errno);
++
++    socketExit();
++    fprintf(stderr, "netprobe: end\n");
++}
++
++#endif
 diff --git a/port/switch2/switch_main.c b/port/switch2/switch_main.c
 new file mode 100644
-index 0000000..2780a23
+index 0000000..d0dedb2
 --- /dev/null
 +++ b/port/switch2/switch_main.c
-@@ -0,0 +1,1803 @@
+@@ -0,0 +1,1861 @@
 +/* PSP2i on Switch 2 under kaiHEN: the libnx host (an NRO).
 + *
 + * Modelled on the SDL3 host (host/sdl_main.c), with SDL replaced by libnx and
@@ -4131,7 +4929,8 @@ index 0000000..2780a23
 + *     and resampled here; released audout buffers are refilled from the audio
 + *     sink and from every vblank, without blocking and without a thread.
 + *   - Input: the first controller (handheld or player 1). Face buttons by
-+ *     position (B is Cross, A is Circle), L/ZL and R/ZR are L and R, + and -
++ *     position (B is Cross, A is Circle), L/ZL and R/ZR are L and R (on the
++ *     action palette L / R move left / right, ZL / ZR up / down: host/palette_nav.c), + and -
 + *     are START and SELECT, the right stick turns the camera, R3 opens the
 + *     settings menu, + and - together quit to the homebrew menu.
 + *
@@ -4170,6 +4969,9 @@ index 0000000..2780a23
 +#include "gl_load.h"
 +#endif
 +#include "menu.h"
++#include "multimode.h"
++#include "palette_nav.h"
++#include "bubble.h"
 +#include "postfx.h"
 +
 +#include <dirent.h>
@@ -4186,7 +4988,7 @@ index 0000000..2780a23
 +#define PSP2I_SWITCH_BUILD 0
 +#endif
 +#ifndef PSP2I_SWITCH_VERSION
-+#define PSP2I_SWITCH_VERSION "0.9.5"
++#define PSP2I_SWITCH_VERSION "0.9.8"
 +#endif
 +
 +#define BASE "sdmc:/switch/psp2i"     /* the NRO, the ISO, GameData, textures, logs: all in one folder */
@@ -4521,6 +5323,16 @@ index 0000000..2780a23
 +    };
 +    padUpdate(&g_pad);
 +    const u64 held = padGetButtons(&g_pad);
++    {   /* the trigger just pressed or released decides the palette's next move (host/palette_nav.c) */
++        const u64 dn = padGetButtonsDown(&g_pad), up = padGetButtonsUp(&g_pad);
++#define PAL_WHICH(e) (((e) & HidNpadButton_ZL) ? PAL_BTN_ZL : ((e) & HidNpadButton_ZR) ? PAL_BTN_ZR \
++                    : ((e) & HidNpadButton_L) ? PAL_BTN_L : ((e) & HidNpadButton_R) ? PAL_BTN_R : PAL_BTN_NONE)
++        const int bd = PAL_WHICH(dn), bu = PAL_WHICH(up);
++        if (bd != PAL_BTN_NONE) { g_pal_btn = bd; g_pal_ttl = 10; g_pal_used = 0; }       /* pressed */
++        else if (bu != PAL_BTN_NONE && !g_pal_used) { g_pal_btn = bu; g_pal_ttl = 10; }   /* released, its press moved nothing (a tap) */
++        else if (g_pal_ttl > 0 && --g_pal_ttl == 0) g_pal_btn = PAL_BTN_NONE;
++#undef PAL_WHICH
++    }
 +    uint32_t bits = 0;
 +    for (size_t k = 0; k < sizeof MAP / sizeof MAP[0]; k++) if (held & MAP[k].b) bits |= MAP[k].bit;
 +    HidAnalogStickState l = padGetStickPos(&g_pad, 0), r = padGetStickPos(&g_pad, 1);
@@ -4825,6 +5637,7 @@ index 0000000..2780a23
 +static int  g_fast_load = 0;             /* psp2i.ini fast_load=1: framerate.c's loading speed-ups (hung DLC saves) */
 +static int  g_scale = 4;                 /* psp2i.ini scale=1..5: internal resolution (4 by default) */
 +static float g_rs_speed = 1.0f;
++static float g_cam_dist = 1.0f;          /* psp2i.ini camera_distance=0.8..1.5 (host/camera.c) */
 +static int  g_rs_on = 1;
 +static int  g_vol[VOL_N] = { VOL_STEPS, VOL_STEPS, VOL_STEPS };
 +
@@ -4875,6 +5688,11 @@ index 0000000..2780a23
 + * Switch 2, against 998 MHz for games) while the port runs; put back on quit.
 + * The game thread is what limits the busiest fights. */
 +static int g_cpu_boost = 1;
++/* multi_mode: solo = the WLAN switch reads on and Multi Mode works with no
++ * other players (no packet leaves the Switch); off = WLAN switch off. */
++static int g_multi_solo = 1;
++static int g_bubble_pct = 100; /* chat_bubble_size: the speech bubbles at 50..100% (host/bubble.c) */
++static int g_multi_boost = 0;   /* multi_enemy_boost: Multi Mode's tougher enemies (HP x2.5) in solo Multi Mode */
 +static u32 g_cpu_hz_normal, g_cpu_hz_boost;   /* 0: not changed */
 +static ClkrstSession g_cpu_ss;
 +static int g_cpu_ss_open;
@@ -4891,6 +5709,7 @@ index 0000000..2780a23
 +        else if (!strncmp(line, "swap_circle_cross=", 18)) g_swap_oc = !strncmp(line + 18, "on", 2);
 +        else if (!strncmp(line, "iso=", 4)) snprintf(g_iso_path, sizeof g_iso_path, "%s", line + 4);
 +        else if (!strncmp(line, "rs_speed=", 9)) g_rs_speed = (float)atof(line + 9);
++        else if (!strncmp(line, "camera_distance=", 16)) g_cam_dist = (float)atof(line + 16);
 +        else if (!strncmp(line, "right_stick=", 12)) g_rs_on = strncmp(line + 12, "off", 3) != 0;
 +        else if (!strncmp(line, "volume_master=", 14)) g_vol[VOL_MASTER] = pct_step(line + 14);
 +        else if (!strncmp(line, "volume_music=", 13)) g_vol[VOL_MUSIC] = pct_step(line + 13);
@@ -4899,6 +5718,9 @@ index 0000000..2780a23
 +        else if (!strncmp(line, "adaptive=", 9)) { framerate_set_adaptive(atoi(line + 9) != 0);
 +                                                    if (!atoi(line + 9)) fprintf(stderr, "framerate: adaptive stepping off (psp2i.ini adaptive=0)\n"); }
 +        else if (!strncmp(line, "fog=", 4)) g_fog = strncmp(line + 4, "off", 3) != 0;
++        else if (!strncmp(line, "multi_mode=", 11)) g_multi_solo = strncmp(line + 11, "off", 3) != 0;
++        else if (!strncmp(line, "multi_enemy_boost=", 18)) g_multi_boost = !strncmp(line + 18, "on", 2);
++        else if (!strncmp(line, "chat_bubble_size=", 17)) g_bubble_pct = atoi(line + 17);
 +        else if (!strncmp(line, "cpu_boost=", 10)) g_cpu_boost = !(line[10] == '0' || !strncmp(line + 10, "off", 3));
 +        else if (!strncmp(line, "custom_textures=", 16)) g_custom_tex = !strncmp(line + 16, "on", 2) || line[16] == '1';
 +        else if (!strncmp(line, "mipmaps=", 8)) g_mipmaps = !(line[8] == '0' || !strncmp(line + 8, "off", 3));
@@ -4942,9 +5764,10 @@ index 0000000..2780a23
 +    fprintf(out, "%-26s; %s\n", kv, note);
 +}
 +static void write_ini(void) {
-+    static const char *const OURS[] = { "fps=", "fps_counter=", "right_stick=", "rs_speed=", "volume_master=",
++    static const char *const OURS[] = { "fps=", "fps_counter=", "right_stick=", "rs_speed=", "camera_distance=", "volume_master=",
 +                                        "volume_music=", "volume_sfx=", "swap_circle_cross=", "screen_filter=", "fxaa=", "scale=",
-+                                        "fog=", "aniso=", "draw_distance=", "mipmaps=", "custom_textures=" };
++                                        "fog=", "aniso=", "draw_distance=", "mipmaps=", "custom_textures=", "multi_mode=", "multi_enemy_boost=",
++                                        "chat_bubble_size=" };
 +    char line[600], kv[640];
 +    char *kept = NULL; size_t kept_len = 0;
 +    FILE *in = fopen(BASE "/psp2i.ini", "r");
@@ -4982,11 +5805,16 @@ index 0000000..2780a23
 +    snprintf(kv, sizeof kv, "aniso=%d", g_menu.aniso);                        ini_kv(out, kv, "anisotropic filtering: 0 off, 1 2x, 2 4x, 3 8x, 4 16x");
 +    snprintf(kv, sizeof kv, "mipmaps=%s", g_menu.mipmaps ? "on" : "off");     ini_kv(out, kv, "less shimmer on distant textures: on / off");
 +    snprintf(kv, sizeof kv, "cpu_boost=%s", g_cpu_boost ? "on" : "off");      ini_kv(out, kv, "CPU at its 1702 MHz speed while playing (smoother fights): on / off");
++    snprintf(kv, sizeof kv, "multi_mode=%s", g_multi_solo ? "solo" : "off");  ini_kv(out, kv, "Multi Mode on your own (no online, nothing is sent): solo / off");
++    snprintf(kv, sizeof kv, "multi_enemy_boost=%s", g_multi_boost ? "on" : "off");  ini_kv(out, kv, "solo Multi Mode: enemies with Multi Mode's extra HP (x2-2.5): on / off");
 +    snprintf(kv, sizeof kv, "custom_textures=%s", g_menu.custom_tex ? "on" : "off");
 +                                                                              ini_kv(out, kv, "texture packs in switch/psp2i/textures: on / off");
 +    fprintf(out, "\n; ---- Controls ----\n");
 +    snprintf(kv, sizeof kv, "right_stick=%s", g_menu.rs_on ? "on" : "off");   ini_kv(out, kv, "camera on the right stick: on / off");
 +    snprintf(kv, sizeof kv, "rs_speed=%.2f", (double)menu_rs_speed(&g_menu)); ini_kv(out, kv, "right stick camera speed");
++    snprintf(kv, sizeof kv, "camera_distance=%.1f", (double)menu_cam_dist(&g_menu));
++                                                                              ini_kv(out, kv, "camera distance from the player: 0.8 to 1.5 (1.0 = the game's own)");
++    snprintf(kv, sizeof kv, "chat_bubble_size=%d", menu_bubble_pct(&g_menu)); ini_kv(out, kv, "speech bubbles over the characters: 50 to 100 (percent of the game's size)");
 +    snprintf(kv, sizeof kv, "swap_circle_cross=%s", g_menu.swap_oc ? "on" : "off");
 +                                                                              ini_kv(out, kv, "swap confirm and cancel: on / off");
 +    fprintf(out, "\n; ---- Audio ----\n");
@@ -5016,6 +5844,13 @@ index 0000000..2780a23
 +    if (fx & MFX_FPS_CHANGED) { framerate_set(g_menu.fps); save = 1; }
 +    if (fx & MFX_SHOW_FPS) { g_fps_on = g_menu.show_fps; save = 1; }
 +    if (fx & MFX_RS_SPEED) { camera_set_speed(menu_rs_speed(&g_menu)); save = 1; }
++    if (fx & MFX_VERTEX) {
++        psp_gpu_set_gpu_transform(g_menu.gpu_vertex);
++        fprintf(stderr, "graphics: vertex work on the %s\n", g_menu.gpu_vertex ? "GPU" : "CPU");
++    }
++    if (fx & MFX_CAM_DIST) { camera_set_distance(menu_cam_dist(&g_menu)); save = 1; }
++    if (fx & MFX_BUBBLE) { g_bubble_pct = menu_bubble_pct(&g_menu); bubble_set_scale(g_bubble_pct); save = 1; }
++    if (fx & MFX_MULTI_BOOST) { g_multi_boost = g_menu.multi_boost; multimode_set_boost(g_multi_boost); save = 1; }
 +    if (fx & MFX_RS_ON) save = 1;
 +    if (fx & MFX_AUDIO) { audio_apply(); save = 1; }
 +    if (fx & MFX_SWAP_OC) { g_swap_oc = g_menu.swap_oc; save = 1; }
@@ -5591,6 +6426,9 @@ index 0000000..2780a23
 +}
 +
 +static void net_line(const char *line) { fprintf(stderr, "net: %s\n", line); }
++#ifdef PSP2I_NET_PROBE
++void net_probe(void);
++#endif
 +
 +/* ---- start-up ------------------------------------------------------------------ */
 +
@@ -5807,7 +6645,12 @@ index 0000000..2780a23
 +    psp_hle_init();
 +    psp_io_set_root(root);
 +    psp_net_set_log(net_line);
-+    psp_net_set_forced_off(1);                               /* offline: the WLAN switch reads off */
++    psp_net_set_forced_off(1);                               /* offline: no infrastructure network */
++    if (g_multi_solo) psp_adhoc_solo_enable();               /* Multi Mode on your own: WLAN on, nobody in range */
++    fprintf(stderr, "multi mode: %s\n", g_multi_solo ? "solo (WLAN switch on, no other players)" : "off (WLAN switch off)");
++#ifdef PSP2I_NET_PROBE
++    net_probe();
++#endif
 +    psp_sysmem_set_heap(mi.load_hi, USER_PARTITION_TOP);
 +    psp_recomp_register();
 +    audio_start();
@@ -5827,17 +6670,25 @@ index 0000000..2780a23
 +    fprintf(stderr, "loading: %s\n", g_fast_load ? "fast (speed-ups on)" : "at the PSP's pace (speed-ups off)");
 +    framerate_init(fps);
 +    fps_meter_init(&g_fm);
++#ifdef PSP2I_GE_DUMP_KEY
++#define VERTEX_WORK_HIDDEN 0                         /* test builds: GPU/CPU vertex work in the menu */
++#else
++#define VERTEX_WORK_HIDDEN MENU_BIT(MENU_VERTEX_WORK)
++#endif
 +    menu_init(&g_menu, fps, g_fps_on);
 +    g_menu.iscale = g_menu.iscale_now = g_scale;
 +    g_menu.hidden = MENU_BIT(MENU_RESOLUTION) | MENU_BIT(MENU_RENDERER)
 +                  | MENU_BIT(MENU_ATTENUATION) | MENU_BIT(MENU_FONT) | MENU_BIT(MENU_QUIT)
 +                  | MENU_BIT(MENU_EXTRACT_MODELS) | MENU_BIT(MENU_LOAD_MODELS) | MENU_BIT(MENU_DEADZONE)
-+                  | MENU_BIT(MENU_MOUSE_CAM) | MENU_BIT(MENU_KEYS) | MENU_BIT(MENU_VERTEX_WORK) | MENU_BIT(MENU_FXAA)
++                  | MENU_BIT(MENU_MOUSE_CAM) | MENU_BIT(MENU_KEYS) | VERTEX_WORK_HIDDEN | MENU_BIT(MENU_FXAA)
 +                  | MENU_BIT(MENU_SHARPEN) | MENU_BIT(MENU_SCANLINES)
 +                  | MENU_BIT(MENU_BRIGHTNESS) | MENU_BIT(MENU_SATURATION)
 +                  | MENU_BIT(MENU_TOUCH_COLOR) | MENU_BIT(MENU_TOUCH_ALPHA)
 +                  | MENU_BIT(MENU_TESTS);                       /* the frame-rate tests: done with */
 +    menu_set_rs_speed(&g_menu, g_rs_speed);
++    menu_set_cam_dist(&g_menu, g_cam_dist);
++    menu_set_bubble_pct(&g_menu, g_bubble_pct);
++    g_menu.multi_boost = g_multi_boost;
 +    g_menu.rs_on = g_rs_on;
 +    g_menu.fog = g_fog;
 +    g_menu.aniso = g_aniso;
@@ -5862,6 +6713,11 @@ index 0000000..2780a23
 +    post_apply();
 +    audio_apply();
 +    camera_init(menu_rs_speed(&g_menu));
++    multimode_init(g_multi_solo, g_multi_boost);                            /* solo Multi Mode: its Internet-Multi Mode only missions too */
++    bubble_init(menu_bubble_pct(&g_menu));                                  /* CHAT BUBBLE SIZE */
++    palette_nav_init();                                                     /* palette: L/R left/right, ZL/ZR up/down */
++    camera_set_distance(menu_cam_dist(&g_menu));
++    fprintf(stderr, "camera: distance %.1fx\n", (double)camera_distance());
 +    ini_tidy();
 +    {   /* the game (this thread) on the highest core the process may use, as in the Melee port; the GE thread
 +         * then takes the next free one. Stays where it is if the move is refused. */
