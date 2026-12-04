@@ -1488,10 +1488,35 @@ index 5d9bad4..9651815 100644
              /* Firmware calls are where a higher-priority thread made ready by
               * this call (or by an event that fell due) takes over. */
 diff --git a/src/hle/iofilemgr.c b/src/hle/iofilemgr.c
-index a8b666f..0acce7b 100644
+index a8b666f..2c7527c 100644
 --- a/src/hle/iofilemgr.c
 +++ b/src/hle/iofilemgr.c
-@@ -548,6 +548,11 @@ static void hle_Close(void) {
+@@ -14,6 +14,7 @@
+  */
+ 
+ #include "psprecomp/hle.h"
++#include "pgd.h"
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -78,6 +79,9 @@ typedef struct {
+     char     name[96];
+     uint32_t reads, seeks;
+     uint64_t bytes, read_us, open_at;
++    /* A PGD-encrypted file after the game set its key (sceIoIoctl 0x04100001):
++     * reads and seeks are in the decrypted data. */
++    pgd_file pgd;
+ } io_file;
+ 
+ /* The UMD's sector map: where each file starts on the disc. The host serves
+@@ -542,13 +546,54 @@ static void hle_Close(void) {
+         g_ms_log(line);
+     }
+     h->ms = 0;
++    if (h->pgd.on || h->pgd.buf) pgd_close(&h->pgd);
+     if (h->f) fclose(h->f);                 /* never the shared disc image (f is NULL for it) */
+     h->f = NULL;
+     h->used = 0;
      psp_ret(0);
  }
  
@@ -1500,10 +1525,46 @@ index a8b666f..0acce7b 100644
 +static uint32_t g_read_max_bytes;
 +void psp_io_read_stats(uint64_t *max_us, uint32_t *bytes) { *max_us = g_read_max_us; *bytes = g_read_max_bytes; g_read_max_us = 0; g_read_max_bytes = 0; }
 +
++/* n raw bytes at off within the file's window; how many were read. */
++static size_t raw_read_at(io_file *h, int64_t off, uint8_t *dst, size_t n) {
++    FILE *fp = h->iso ? g_iso : h->f;
++    if (!fp || fseek64(fp, h->base + off, SEEK_SET) != 0) return 0;
++    return fread(dst, 1, n, fp);
++}
++
++static int64_t pgd_read(io_file *h, uint32_t dst, uint32_t size) {
++    pgd_file *g = &h->pgd;
++    if (g->pos >= (int64_t)g->data_size) return 0;
++    if ((int64_t)size > (int64_t)g->data_size - g->pos) size = (uint32_t)((int64_t)g->data_size - g->pos);
++    uint8_t *raw = (uint8_t *)malloc(g->block_size);
++    if (!raw) return (int64_t)(int32_t)SCE_KERNEL_ERROR_NO_MEMORY;
++    uint32_t got = 0, since_yield = 0;
++    while (got < size) {
++        const uint32_t block = (uint32_t)(g->pos / g->block_size), at = (uint32_t)(g->pos % g->block_size);
++        if (g->cur_block != (int64_t)block) {
++            const int64_t off = (int64_t)g->data_offset + (int64_t)block * g->block_size;
++            const size_t n = raw_read_at(h, off, raw, g->block_size);
++            if (n < g->block_size) memset(raw + n, 0, g->block_size - n);   /* the last block may be short */
++            pgd_block(g, block, raw);
++        }
++        uint32_t take = g->block_size - at;
++        if (take > size - got) take = size - got;
++        if (psp_mem_write_block(dst + got, g->buf + at, take) != 0)
++            for (uint32_t i = 0; i < take; i++) psp_write8(dst + got + i, g->buf[at + i]);
++        got += take; g->pos += take; since_yield += take;
++        if (since_yield >= 128u * 1024u && got < size) { since_yield = 0; psp_sched_yield_now(); }
++    }
++    free(raw);
++    g_bytes_read += got;
++    return got;
++}
++
  static int64_t do_read(io_file *h, uint32_t dst, uint32_t size) {
++    if (h->pgd.on) return pgd_read(h, dst, size);
      if (!h->f && !h->iso) return (int64_t)(int32_t)ERR_BADF;
      if (h->iso && !g_iso) return (int64_t)(int32_t)ERR_BADF;
-@@ -558,22 +563,35 @@ static int64_t do_read(io_file *h, uint32_t dst, uint32_t size) {
+     if (h->limit >= 0) {                     /* a sector window ends where it ends */
+@@ -558,22 +603,35 @@ static int64_t do_read(io_file *h, uint32_t dst, uint32_t size) {
          if ((int64_t)size > left) size = (uint32_t)left;
      }
      if (!size) return 0;
@@ -1550,6 +1611,87 @@ index a8b666f..0acce7b 100644
      }
      free(tmp);
      g_bytes_read += got;
+@@ -644,6 +702,18 @@ static void hle_Lseek(void) {
+     if (h && h->ms) h->seeks++;
+     uint64_t off = (uint64_t)psp_arg(2) | ((uint64_t)psp_arg(3) << 32);
+     uint32_t whence = psp_arg(4);
++    if (h && h->pgd.on) {                   /* positions within the decrypted data */
++        int64_t target = whence == 1 ? h->pgd.pos + (int64_t)off : whence == 2 ? (int64_t)h->pgd.data_size + (int64_t)off : (int64_t)off;
++        if (target < 0) {
++            psp_cpu.r[PSP_REG_V0] = ERR_EINVAL;
++            psp_cpu.r[PSP_REG_V1] = 0xFFFFFFFFu;
++            return;
++        }
++        h->pgd.pos = target;
++        psp_cpu.r[PSP_REG_V0] = (uint32_t)target;
++        psp_cpu.r[PSP_REG_V1] = (uint32_t)((uint64_t)target >> 32);
++        return;
++    }
+     if (h && h->iso) {                      /* positions within the image window */
+         int64_t target = whence == 1 ? h->pos + (int64_t)off : whence == 2 ? h->limit + (int64_t)off : (int64_t)off;
+         if (target < 0) {
+@@ -850,9 +920,59 @@ static void hle_Devctl(void) {
+     psp_ret(ERR_ENOTSUP);
+ }
+ 
++/* The first bytes of an open file's window, leaving the position at its start. */
++static int file_head(io_file *h, uint8_t *dst, size_t n) {
++    size_t got;
++    if (h->iso) {
++        if (fseek64(g_iso, h->base, SEEK_SET) != 0) return 0;
++        got = fread(dst, 1, n, g_iso);
++        h->pos = 0;
++    } else {
++        if (!h->f || fseek64(h->f, h->base, SEEK_SET) != 0) return 0;
++        got = fread(dst, 1, n, h->f);
++        fseek64(h->f, h->base, SEEK_SET);
++    }
++    return got == n;
++}
++
+ static void hle_Ioctl(void) {
+-    fprintf(stderr, "psprecomp: sceIoIoctl(fd %d, 0x%08X) not implemented\n",
+-            (int32_t)psp_arg(0), psp_arg(1));
++    const int32_t fd = (int32_t)psp_arg(0);
++    const uint32_t cmd = psp_arg(1);
++    io_file *h = fd_arg();
++    if (cmd == 0x04100001u) {
++        /* Set the DRM (PGD) key for this file (PSN releases call it on their
++         * data files). A file that isn't PGD-encrypted -- no "\0PGD" at its
++         * start -- is read as it is: the firmware answers 0 and leaves the
++         * file at its start. An encrypted one would need PGD decryption. */
++        static int said;
++        uint8_t hd[0x90], vkey[16];
++        const uint32_t in = psp_arg(2), inlen = psp_arg(3);
++        if (!h) { psp_ret(ERR_BADF); return; }
++        if (h->pgd.on) { h->pgd.pos = 0; psp_ret(0); return; }      /* already open: back to the start */
++        if (!file_head(h, hd, sizeof hd)) { psp_ret(0); return; }
++        if (!memcmp(hd, "\0PGD", 4)) {
++            int r = -9;
++            if (in && inlen >= 16) {
++                for (int i = 0; i < 16; i++) vkey[i] = psp_read8(in + (uint32_t)i);
++                r = pgd_open(&h->pgd, hd, vkey);
++            }
++            if (r != 0) {
++                fprintf(stderr, "psprecomp: sceIoIoctl(fd %d): a PGD-encrypted file that can't be opened (%d)\n", fd, r);
++                pgd_close(&h->pgd);
++                psp_ret(0x80510204u);   /* SCE_PGD_ERROR_INVALID_HEADER */
++                return;
++            }
++            static int told;
++            if (!told++) fprintf(stderr, "psprecomp: PGD file opened on fd %d: %u bytes in 0x%X-byte blocks, decrypted as it is read (logged once)\n",
++                                 fd, h->pgd.data_size, h->pgd.block_size);
++            psp_ret(0);
++            return;
++        }
++        if (!said) { said = 1; fprintf(stderr, "psprecomp: sceIoIoctl(0x04100001): DRM key set on unencrypted files; read as they are\n"); }
++        psp_ret(0);
++        return;
++    }
++    fprintf(stderr, "psprecomp: sceIoIoctl(fd %d, 0x%08X) not implemented\n", fd, cmd);
+     psp_ret(ERR_ENOTSUP);
+ }
+ 
 diff --git a/src/hle/mpeg.c b/src/hle/mpeg.c
 index 441f88f..ec74919 100644
 --- a/src/hle/mpeg.c
@@ -1639,6 +1781,220 @@ index 663d9ce..4aeb64c 100644
  #  include <netinet/in.h>
  #  include <netinet/tcp.h>
  #  include <sys/select.h>
+diff --git a/src/hle/pgd.c b/src/hle/pgd.c
+new file mode 100644
+index 0000000..d9e577f
+--- /dev/null
++++ b/src/hle/pgd.c
+@@ -0,0 +1,181 @@
++/* PGD: the PSP's DRM container for data files (PSN releases' install data,
++ * EDATA and the like). A game opens the file, hands the firmware its 16-byte
++ * version key through sceIoIoctl(0x04100001), and from then on reads return
++ * the decrypted contents.
++ *
++ * Layout: a 0x90-byte header ("\0PGD", key index, DRM type, a header key at
++ * 0x10, an encrypted descriptor at 0x30..0x60 holding the data key, data
++ * size, block size and data offset, then two MACs), then the data in blocks.
++ * Each block is a counter-mode stream: counters made from a key derived from
++ * (data key ^ version key) are run through AES-128-CBC decryption under KIRK
++ * key 0x63. Only the fixed-key form (DRM type 1) is handled; type 2 uses the
++ * console's own key.
++ *
++ * Written for psprecomp from the published description of the format
++ * (amctrl.prx's BB cipher); KIRK keys from the PSP's key vault. */
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "pgd.h"
++
++/* ---- AES-128 (decryption only: KIRK command 7) ---------------------------- */
++
++static uint8_t SBOX[256], INV[256];
++static uint32_t TD[4][256];
++static int g_aes_ready;
++
++static uint8_t xt(uint8_t a) { return (uint8_t)((a << 1) ^ ((a & 0x80) ? 0x1B : 0)); }
++static uint8_t mul(uint8_t a, uint8_t b) {
++    uint8_t r = 0;
++    while (b) { if (b & 1) r ^= a; a = xt(a); b >>= 1; }
++    return r;
++}
++
++static void aes_tables(void) {
++    uint8_t p = 1, q = 1;
++    do {                                          /* the S-box from the field inverse */
++        p = (uint8_t)(p ^ (p << 1) ^ ((p & 0x80) ? 0x1B : 0));
++        q ^= q << 1; q ^= q << 2; q ^= q << 4; if (q & 0x80) q ^= 0x09;
++        uint8_t s = (uint8_t)(q ^ (uint8_t)((q << 1) | (q >> 7)) ^ (uint8_t)((q << 2) | (q >> 6)) ^
++                              (uint8_t)((q << 3) | (q >> 5)) ^ (uint8_t)((q << 4) | (q >> 4)));
++        SBOX[p] = s ^ 0x63;
++    } while (p != 1);
++    SBOX[0] = 0x63;
++    for (int i = 0; i < 256; i++) INV[SBOX[i]] = (uint8_t)i;
++    for (int i = 0; i < 256; i++) {
++        const uint8_t s = INV[i];
++        const uint32_t t = (uint32_t)mul(s, 14) | (uint32_t)mul(s, 9) << 8 | (uint32_t)mul(s, 13) << 16 | (uint32_t)mul(s, 11) << 24;
++        TD[0][i] = t;
++        TD[1][i] = t << 8 | t >> 24;
++        TD[2][i] = t << 16 | t >> 16;
++        TD[3][i] = t << 24 | t >> 8;
++    }
++    g_aes_ready = 1;
++}
++
++typedef struct { uint32_t rk[44]; } aes_dec;   /* decryption round keys, in reverse order, inv-mixed */
++
++static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
++static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
++
++static uint32_t sub_word(uint32_t w) {
++    return (uint32_t)SBOX[w & 0xFF] | (uint32_t)SBOX[(w >> 8) & 0xFF] << 8 | (uint32_t)SBOX[(w >> 16) & 0xFF] << 16 | (uint32_t)SBOX[w >> 24] << 24;
++}
++static uint32_t inv_mix(uint32_t w) {         /* InvMixColumns of one column (little-endian bytes) */
++    return TD[0][SBOX[w & 0xFF]] ^ TD[1][SBOX[(w >> 8) & 0xFF]] ^ TD[2][SBOX[(w >> 16) & 0xFF]] ^ TD[3][SBOX[w >> 24]];
++}
++
++static void aes_dec_key(aes_dec *k, const uint8_t key[16]) {
++    if (!g_aes_ready) aes_tables();
++    uint32_t ek[44];
++    uint8_t rc = 1;
++    for (int i = 0; i < 4; i++) ek[i] = rd32(key + 4 * i);
++    for (int i = 4; i < 44; i++) {
++        uint32_t t = ek[i - 1];
++        if (i % 4 == 0) { t = sub_word(t >> 8 | t << 24) ^ rc; rc = xt(rc); }
++        ek[i] = ek[i - 4] ^ t;
++    }
++    for (int r = 0; r <= 10; r++)               /* round r of decryption uses encryption round 10-r */
++        for (int c = 0; c < 4; c++) {
++            const uint32_t w = ek[(10 - r) * 4 + c];
++            k->rk[r * 4 + c] = (r == 0 || r == 10) ? w : inv_mix(w);
++        }
++}
++
++static void aes_dec_block(const aes_dec *k, const uint8_t in[16], uint8_t out[16]) {
++    uint32_t s0 = rd32(in) ^ k->rk[0], s1 = rd32(in + 4) ^ k->rk[1], s2 = rd32(in + 8) ^ k->rk[2], s3 = rd32(in + 12) ^ k->rk[3];
++    for (int r = 1; r < 10; r++) {
++        const uint32_t *rk = k->rk + 4 * r;
++        const uint32_t t0 = TD[0][s0 & 0xFF] ^ TD[1][(s3 >> 8) & 0xFF] ^ TD[2][(s2 >> 16) & 0xFF] ^ TD[3][s1 >> 24] ^ rk[0];
++        const uint32_t t1 = TD[0][s1 & 0xFF] ^ TD[1][(s0 >> 8) & 0xFF] ^ TD[2][(s3 >> 16) & 0xFF] ^ TD[3][s2 >> 24] ^ rk[1];
++        const uint32_t t2 = TD[0][s2 & 0xFF] ^ TD[1][(s1 >> 8) & 0xFF] ^ TD[2][(s0 >> 16) & 0xFF] ^ TD[3][s3 >> 24] ^ rk[2];
++        const uint32_t t3 = TD[0][s3 & 0xFF] ^ TD[1][(s2 >> 8) & 0xFF] ^ TD[2][(s1 >> 16) & 0xFF] ^ TD[3][s0 >> 24] ^ rk[3];
++        s0 = t0; s1 = t1; s2 = t2; s3 = t3;
++    }
++    const uint32_t *rk = k->rk + 40;
++    const uint32_t o0 = (uint32_t)INV[s0 & 0xFF] | (uint32_t)INV[(s3 >> 8) & 0xFF] << 8 | (uint32_t)INV[(s2 >> 16) & 0xFF] << 16 | (uint32_t)INV[s1 >> 24] << 24;
++    const uint32_t o1 = (uint32_t)INV[s1 & 0xFF] | (uint32_t)INV[(s0 >> 8) & 0xFF] << 8 | (uint32_t)INV[(s3 >> 16) & 0xFF] << 16 | (uint32_t)INV[s2 >> 24] << 24;
++    const uint32_t o2 = (uint32_t)INV[s2 & 0xFF] | (uint32_t)INV[(s1 >> 8) & 0xFF] << 8 | (uint32_t)INV[(s0 >> 16) & 0xFF] << 16 | (uint32_t)INV[s3 >> 24] << 24;
++    const uint32_t o3 = (uint32_t)INV[s3 & 0xFF] | (uint32_t)INV[(s2 >> 8) & 0xFF] << 8 | (uint32_t)INV[(s1 >> 16) & 0xFF] << 16 | (uint32_t)INV[s0 >> 24] << 24;
++    wr32(out, o0 ^ rk[0]); wr32(out + 4, o1 ^ rk[1]); wr32(out + 8, o2 ^ rk[2]); wr32(out + 12, o3 ^ rk[3]);
++}
++
++/* KIRK command 7: AES-128-CBC decryption, IV 0, under a key-vault key. */
++static void kirk7(const aes_dec *k, uint8_t *buf, size_t n) {
++    uint8_t prev[16] = { 0 }, cur[16];
++    for (size_t i = 0; i < n; i += 16) {
++        memcpy(cur, buf + i, 16);
++        aes_dec_block(k, cur, buf + i);
++        for (int j = 0; j < 16; j++) buf[i + j] ^= prev[j];
++        memcpy(prev, cur, 16);
++    }
++}
++
++/* ---- the BB cipher ------------------------------------------------------- */
++
++static const uint8_t KIRK_39[16] = { 0xC4, 0x3B, 0xB6, 0xD6, 0x53, 0xEE, 0x67, 0x49, 0x3E, 0xA9, 0x5F, 0xBC, 0x0C, 0xED, 0x6F, 0x8A };
++static const uint8_t KIRK_63[16] = { 0x9C, 0x9B, 0x13, 0x72, 0xF8, 0xC6, 0x40, 0xCF, 0x1C, 0x62, 0xF5, 0xD5, 0x92, 0xDD, 0xB5, 0x82 };
++static const uint8_t BB_IN[16]   = { 0x67, 0x8D, 0x7F, 0xA3, 0x2A, 0x9C, 0xA0, 0xD1, 0x50, 0x8A, 0xD8, 0x38, 0x5E, 0x4B, 0x01, 0x7E };
++static const uint8_t BB_OUT[16]  = { 0x13, 0x5F, 0xA4, 0x7C, 0xAB, 0x39, 0x5B, 0xA4, 0x76, 0xB8, 0xCC, 0xA9, 0x8F, 0x3A, 0x04, 0x45 };
++
++static aes_dec g_k39, g_k63;
++static int g_keys;
++
++/* Decrypts n bytes (a multiple of 16) in place: key = header key ^ version
++ * key, seed = the data's 16-byte block index at the start. */
++static void bb_decrypt(const uint8_t hkey[16], const uint8_t vkey[16], uint32_t seed, uint8_t *data, size_t n) {
++    if (!g_keys) { aes_dec_key(&g_k39, KIRK_39); aes_dec_key(&g_k63, KIRK_63); g_keys = 1; }
++    uint8_t base[16], first[16];
++    for (int i = 0; i < 16; i++) base[i] = hkey[i] ^ vkey[i] ^ BB_IN[i];
++    kirk7(&g_k39, base, 16);
++    for (int i = 0; i < 16; i++) base[i] ^= BB_OUT[i];
++    seed += 1;
++    uint8_t *ks = (uint8_t *)malloc(0x800);
++    if (!ks) return;
++    for (size_t p = 0; p < n; p += 0x800) {     /* 0x800-byte pieces, each its own CBC chain */
++        const size_t len = n - p < 0x800 ? n - p : 0x800;
++        if (seed == 1) memset(first, 0, 16);
++        else { memcpy(first, base, 12); wr32(first + 12, seed - 1); }
++        for (size_t i = 0; i < len; i += 16) { memcpy(ks + i, base, 12); wr32(ks + i + 12, seed++); }
++        kirk7(&g_k63, ks, len);
++        for (int i = 0; i < 16; i++) ks[i] ^= first[i];
++        for (size_t i = 0; i < len; i++) data[p + i] ^= ks[i];
++    }
++    free(ks);
++}
++
++/* ---- files --------------------------------------------------------------- */
++
++int pgd_open(pgd_file *g, const uint8_t hdr[0x90], const uint8_t vkey[16]) {
++    memset(g, 0, sizeof *g);
++    if (memcmp(hdr, "\0PGD", 4) != 0) return -1;
++    if (rd32(hdr + 8) != 1) return -2;          /* DRM type 2: the console's own key */
++    memcpy(g->vkey, vkey, 16);
++    uint8_t desc[0x30];
++    memcpy(desc, hdr + 0x30, 0x30);
++    bb_decrypt(hdr + 0x10, vkey, 0, desc, 0x30);
++    memcpy(g->dkey, desc, 16);
++    g->data_size = rd32(desc + 0x14);
++    g->block_size = rd32(desc + 0x18);
++    g->data_offset = rd32(desc + 0x1C);
++    if (g->block_size < 0x400 || g->block_size > 0x10000 || (g->block_size & (g->block_size - 1))) return -3;
++    g->buf = (uint8_t *)malloc(g->block_size);
++    if (!g->buf) return -4;
++    g->cur_block = -1;
++    g->on = 1;
++    return 0;
++}
++
++void pgd_close(pgd_file *g) {
++    free(g->buf);
++    memset(g, 0, sizeof *g);
++}
++
++int pgd_block(pgd_file *g, uint32_t block, const uint8_t *raw) {
++    memcpy(g->buf, raw, g->block_size);
++    bb_decrypt(g->dkey, g->vkey, (uint32_t)(((uint64_t)block * g->block_size) >> 4), g->buf, g->block_size);
++    g->cur_block = (int64_t)block;
++    return 0;
++}
+diff --git a/src/hle/pgd.h b/src/hle/pgd.h
+new file mode 100644
+index 0000000..d3bc94f
+--- /dev/null
++++ b/src/hle/pgd.h
+@@ -0,0 +1,21 @@
++/* PGD-encrypted data files (pgd.c). */
++#ifndef PSPRECOMP_PGD_H
++#define PSPRECOMP_PGD_H
++#include <stdint.h>
++
++typedef struct {
++    int      on;
++    uint8_t  vkey[16], dkey[16];
++    uint32_t data_size, block_size, data_offset;
++    int64_t  pos;          /* position in the decrypted data */
++    int64_t  cur_block;    /* the block in buf, -1 for none */
++    uint8_t *buf;
++} pgd_file;
++
++/* hdr: the file's first 0x90 bytes; vkey: the game's version key. 0 when the
++ * file can be read decrypted, negative otherwise. */
++int  pgd_open(pgd_file *g, const uint8_t hdr[0x90], const uint8_t vkey[16]);
++void pgd_close(pgd_file *g);
++/* Decrypts block `block` (its raw block_size bytes in raw) into g->buf. */
++int  pgd_block(pgd_file *g, uint32_t block, const uint8_t *raw);
++#endif
 diff --git a/src/hle/threadman.c b/src/hle/threadman.c
 index 61b35fc..ff4bfc5 100644
 --- a/src/hle/threadman.c

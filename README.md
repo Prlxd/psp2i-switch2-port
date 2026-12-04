@@ -5,7 +5,7 @@
 Phantasy Star Portable 2 Infinity running natively on Switch 2 under [kaiHEN](https://github.com/ouncebrew/kaihen).
 Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static recompilation of the game.
 
-**Status: beta (v0.9.8).** Offline play only.
+**Status: beta (v0.9.92).** Offline play only.
 
 ## Features
 
@@ -17,22 +17,25 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
 - **Multi Mode on your own**, with no network: the Internet-Multi Mode only missions can be played solo.
 - **Adjustable camera distance** and **smaller chat bubbles** if you want them.
-- **Action palette on four buttons**: L / R move left and right, ZL / ZR move up and down.
+- **Action palette on four buttons**: L / R move left and right, ZL / ZR move up and down (or the other way round).
+- **Nano Blast on L3**: click the left stick to fire your Nano Blast when the gauge is full.
+- **Dark title menu**: an optional darker look for the title and main menus.
+- **Japanese version supported**: the original Japanese game (NPJH50332) runs as well as the English patch.
 - An in-game settings menu (R3), saved between sessions.
 
 For what changed in each version, see [Releases](https://github.com/Prlxd/psp2i-switch2-port/releases).
 
 ## You must supply your own game
 
-This download contains **no game data**. You need your own copy of:
+This download contains **no game data**. You need your own copy of the game as an `.iso` file, either:
 
-- **Phantasy Star Portable 2 Infinity with the English fan translation patch (v2) applied**, as an `.iso` file
+- **Phantasy Star Portable 2 Infinity with the English fan translation patch (v2) applied** (recommended).
+  To make it from your own Japanese copy of the game, follow the community guide:
+  **[psp2i.wiki: Installation, English patch](https://psp2i.wiki/w/Installation#English_patch)**
+- or the **original Japanese game (NPJH50332)**, which also needs one extra file: see
+  [Japanese version](#japanese-version) below.
 
-To make it from your own Japanese copy of the game, follow the community guide:
-**[psp2i.wiki: Installation, English patch](https://psp2i.wiki/w/Installation#English_patch)**
-
-The original, unpatched Japanese ISO is **not supported**: the port is built for the English-patched game's
-code, and shows an error if you give it the unpatched ISO. Do not ask for the ISO here.
+Do not ask for the ISO here.
 
 You also need the PSP's system fonts (`flash0:/font`) from your own PSP or from PPSSPP.
 
@@ -57,12 +60,38 @@ Everything goes in one folder, `sdmc:/switch/psp2i/`:
 
 3. Start it from the homebrew menu.
 
+Keep only one `.iso` in the folder: the port starts the first one it finds. (To keep several, name the one to
+start in `psp2i.ini` with `iso=sdmc:/switch/psp2i/<file name>.iso`.)
+
 Each launch loads the ISO into memory first (a loading bar, about 2 seconds), so the game never waits on the
 SD card while you play.
 
 **Coming from v0.9.1?** It used `sdmc:/psp2i/`. Move everything in that folder (the ISO, `GameData`, `textures`,
 `psp2i.ini`) into `sdmc:/switch/psp2i/`, put the new `psp2i.nro` there too, and delete the old
 `sdmc:/switch/psp2i.nro`. The port tells you if it still finds the old folder.
+
+## Japanese version
+
+The original Japanese game (NPJH50332) works too. Its `EBOOT.BIN` (the game's code) is encrypted on the disc, so
+you supply a decrypted copy, made once with PPSSPP on a PC:
+
+1. In PPSSPP, turn on **Settings > Tools > Developer tools > Dump decrypted EBOOT.BIN on game boot**.
+2. Start your Japanese ISO in PPSSPP and let it reach the title screen, then close it.
+3. Find the dumped file in PPSSPP's memory stick folder, under `PSP/SYSTEM/DUMP/` (named `NPJH50332.BIN`).
+4. Rename it to `EBOOT.BIN` and copy it to `sdmc:/switch/psp2i/`, next to `psp2i.nro` and your Japanese ISO:
+
+   ```
+   sdmc:/switch/psp2i/
+   ├── psp2i.nro
+   ├── EBOOT.BIN                 (the decrypted Japanese EBOOT)
+   ├── (your Japanese ISO).iso
+   └── GameData/ ...
+   ```
+
+5. Start the port as usual.
+
+The English-patched ISO does not need this file, and ignores it if it is left in the folder. Both versions use the
+same save folder.
 
 ## Saves
 
@@ -77,7 +106,8 @@ before copying.
 
 - **R3** (press the right stick): open and close the settings menu.
 - **Right stick**: camera.
-- **L / R**: move the action palette left / right. **ZL / ZR**: move it up / down a row.
+- **L / R**: move the action palette left / right. **ZL / ZR**: move it up / down a row (swappable in GAMEPLAY).
+- **L3** (press the left stick): Nano Blast, when the gauge is full.
 - **+ and - together**: quit to the homebrew menu.
 
 ## Settings
@@ -104,7 +134,9 @@ The **GAMEPLAY** page has:
 |---|---|---|
 | Camera distance | 1.0x | How far the camera follows behind you, 0.8x to 1.5x. |
 | Multi enemy boost | Off | In solo Multi Mode, enemies keep their normal single-player stats. `On` gives them Multi Mode's extra HP (x2 to x2.5), as when playing with others. |
-| Chat bubble size | 100% | The speech bubbles over characters' heads, 50% to 100%. |
+| Chat bubble size | 100% | The chat speech bubbles over characters' heads, 50% to 100%. NPC and story-scene dialogue keeps its normal size. |
+| Palette sideways | L / R | Which triggers move the action palette left and right. `ZL / ZR` swaps them: ZL / ZR move it sideways, L / R up and down. |
+| Dark title menu | Off | A darker look for the title screen and main menus. |
 
 Multi Mode runs on your own: nothing is sent and no other players can join. `multi_mode=off` in `psp2i.ini` turns
 it off (the game then sees the PSP's WLAN switch as off).
