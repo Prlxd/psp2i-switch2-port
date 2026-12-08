@@ -16,7 +16,7 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 - **CPU boost** while playing, so even the busiest fights hold 60 fps (can be turned off).
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
 - **Multi Mode on your own**, with no network: the Internet-Multi Mode only missions can be played solo.
-- **Gurhal Boost Road**: two missions a day, on two different planets, give far more EXP, Type Points, meseta and drops, as the game's old online Boost Road did.
+- **Gurhal Boost Road** (solo Multi Mode only): two missions a day, on two different planets, give far more EXP, Type Points, meseta and drops, as the game's old online Boost Road did.
 - **Enemy health bars** (optional): a small bar over each enemy once it has been hit, and a boss bar at the top of the screen.
 - **Instant R palette**: Square, Triangle and Circle always use the palette side R is on when you press them, even mid-combo.
 - **Friend characters as files**: share your characters as `.card` files and add other players' characters to your friend list.
@@ -138,7 +138,7 @@ The **GAMEPLAY** page has:
 |---|---|---|
 | Camera distance | 1.0x | How far the camera follows behind you, 0.8x to 1.5x. |
 | Multi enemy boost | Off | In solo Multi Mode, enemies keep their normal single-player stats. `On` gives them Multi Mode's extra HP (x2 to x2.5), as when playing with others. |
-| Gurhal Boost Road | On | Two missions a day are on the Boost Road (see below). |
+| Gurhal Boost Road | On | In solo Multi Mode, two missions a day are on the Boost Road (see below). |
 | Enemy health bars | Off | A bar over each enemy once it has taken damage, and a bar at the top of the screen for bosses. Green, then yellow below half HP, red below a quarter. |
 | Instant R palette | On | Square, Triangle and Circle use the palette side R is on when you press them. `Off` is the game's own behaviour: during a combo it keeps the old side until the combo ends. |
 | Chat bubble size | 100% | The chat speech bubbles over characters' heads, 50% to 100%. NPC and story-scene dialogue keeps its normal size. |
