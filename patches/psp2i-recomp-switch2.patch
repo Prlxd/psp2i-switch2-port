@@ -1,6 +1,6 @@
 diff --git a/port/extra_seeds.txt b/port/extra_seeds.txt
 new file mode 100644
-index 0000000..97e43f4
+index 0000000000000000000000000000000000000000..97e43f4c2dc176c2ac308f17f341c671c1f3c9c9
 --- /dev/null
 +++ b/port/extra_seeds.txt
 @@ -0,0 +1,56 @@
@@ -61,10 +61,18 @@ index 0000000..97e43f4
 +08DFBE3C
 +08DFC170
 diff --git a/port/hooks.txt b/port/hooks.txt
-index 1538e44..6d367d7 100644
+index 1538e44e1c754744f27880e9f6597b7bd4b726cb..888c0bef383ff99a3f33ff18a6aa6ecad31f27f2 100644
 --- a/port/hooks.txt
 +++ b/port/hooks.txt
-@@ -22,6 +22,7 @@
+@@ -10,6 +10,7 @@
+ 0x08933CEC   # stepped object constructor: obj+72 = 2*(60/fps), 0 at 120: built with 60 fps (host/framerate.c)
+ 0x08933F18   # stepped object update (runs obj+72 steps): on alternate frames above 60 fps (host/framerate.c)
+ 0x08B8D6B0   # fio_th: serve one file request (logged) (host/framerate.c)
++0x08B8D998   # fio_th: tries a failed read uses up (missing DLC .EDAT: no retries) (host/framerate.c)
+ 0x08B8BF74   # fio queue: take a request (the file thread holds it until complete) (host/framerate.c)
+ 0x08B8C0C8   # fio queue: complete a request (host/framerate.c)
+ 0x08B8C064   # fio queue: complete a request (host/framerate.c)
+@@ -22,6 +23,7 @@
  0x08D5B844   # input library: held buttons' repeat (timer += 60/fps, 0 at 120): finer timer at over 60 fps (host/framerate.c)
  0x08A16794   # camera yaw/pitch input (writes *a1, *a2): right-stick camera (host/camera.c, from rightstick.txt)
  0x08AFA530   # "camera is being controlled" test: right stick counts, for the call at 0x08AF8C48 only
@@ -72,12 +80,23 @@ index 1538e44..6d367d7 100644
  0x0886EA30   # the game's debug printf (a stub in the release build): its messages go to game_log.txt (host/gamelog.c)
  0x08D25714   # QuestDataManager: quest table by ID (session server): logged in game_log.txt (host/gamelog.c)
  0x08D56918   # archive find-by-name (used by the quest data manager): quest-table names logged (host/gamelog.c)
-@@ -54,3 +55,12 @@
+@@ -54,3 +56,29 @@
  0x08AC1BD8   # a slot object called through its table: a stale one is passed over, not called (host/framerate.c)
  0x08D57B48   # package loader: one file's resource (names for model extraction, host/modelx.c)
  0x08D59624   # model resource setup: LOAD MODELS replaces the object at +0x10 (host/modelx.c)
 +0x08957690   # quest script system.is_infra_mode: yes in solo Multi Mode, so Internet-Multi Mode only missions run (host/multimode.c)
 +0x08957704   # quest script infra.is_infra_mode: yes in solo Multi Mode (host/multimode.c)
++0x0880B36C   # Type Points for a mission clear, from the mission's reward record (rank a1): Gurhal Boost Road (host/multimode.c)
++0x08809D64   # mission-clear rewards from the reward-table formula (Type Points rate at table+268): Gurhal Boost Road (host/multimode.c)
++0x0882F550   # add meseta to a character (a1 = meseta, a2 = cap): Gurhal Boost Road, the clear reward (host/multimode.c)
++0x0882F86C   # add EXP to a character (a1 = EXP): Gurhal Boost Road (host/multimode.c)
++0x088303E4   # add Type Points to the current type (a1 = points; not hooked at present)
++0x0883324C   # a drop appears on the field (not hooked at present)
++0x088090F4   # mission-clear rewards (quest manager a0): Gurhal Boost Road (host/multimode.c)
++0x08ABD6B4   # a foe's drop roll: Gurhal Boost Road rerolls and meseta (host/multimode.c)
++0x08ABDBD4   # a box's drop roll: Gurhal Boost Road rerolls and meseta (host/multimode.c)
++0x08939114   # the counter's list: a mission's name (list a0, row a1): Gurhal Boost Road (host/multimode.c)
++0x089391D8   # the counter's list: a mission's description (list a0, row a1): Gurhal Boost Road (host/multimode.c)
 +0x088277A8   # EnemyParam: Multi Mode stat scaling for a new enemy (HP x2.5): skipped in solo Multi Mode unless multi_enemy_boost=on (host/multimode.c)
 +0x089F0E80   # UI node open/close animation value: scaled for chat bubbles (host/bubble.c)
 +0x089F0FEC   # the same with other timings (bubbles of kind 3): scaled too (host/bubble.c)
@@ -85,8 +104,14 @@ index 1538e44..6d367d7 100644
 +0x089E1494   # palette: next row -- the same
 +0x089E1708   # palette: move left -- the same
 +0x089E186C   # palette: move right -- the same
++0x089E8090   # the HUD palette's input handler: test log around R presses (host/probe.c)
++0x08863C44   # a character's status set (HP at +36/+40 of *(a0+12)): test log of enemies (host/probe.c)
++0x08C9626C   # Your Characters: build a support card for each of the save's other characters: written out as .card files (host/support_cards.c)
++0x08C96E84   # build your own support card (the one the game sends): written out as a .card file (host/support_cards.c)
++0x08D5C170   # the game heap's first-fit allocation (heap a0, size a1): failures logged in the heap-watch test build (host/heapwatch.c)
++0x08D5C2C8   # the game heap's from-the-top allocation: failures logged in the heap-watch test build (host/heapwatch.c)
 diff --git a/port/host/atrac_at3.c b/port/host/atrac_at3.c
-index 4957259..6410dd0 100644
+index 495725992ab51f6d934088fc1767e9ac1c622602..6410dd08a6df351e8983ba2d0a0daf3323693ed1 100644
 --- a/port/host/atrac_at3.c
 +++ b/port/host/atrac_at3.c
 @@ -22,8 +22,10 @@
@@ -131,7 +156,7 @@ index 4957259..6410dd0 100644
      snprintf(path, sizeof path, "%s\\" AT3_LIB, dir);
 diff --git a/port/host/bubble.c b/port/host/bubble.c
 new file mode 100644
-index 0000000..2eb16ff
+index 0000000000000000000000000000000000000000..2eb16ff437c09a556dfd8320026e707e9d39399b
 --- /dev/null
 +++ b/port/host/bubble.c
 @@ -0,0 +1,62 @@
@@ -199,7 +224,7 @@ index 0000000..2eb16ff
 +}
 diff --git a/port/host/bubble.h b/port/host/bubble.h
 new file mode 100644
-index 0000000..6d45207
+index 0000000000000000000000000000000000000000..6d45207dfd2165460b809a613e6779813cc0055a
 --- /dev/null
 +++ b/port/host/bubble.h
 @@ -0,0 +1,8 @@
@@ -212,10 +237,15 @@ index 0000000..6d45207
 +
 +#endif
 diff --git a/port/host/camera.c b/port/host/camera.c
-index 4bccbfe..1087cbc 100644
+index 4bccbfe69d82c108ec8b14b15783ea8ef1237cd1..27b9590783f9a542952c0dafb6385549faf03aea 100644
 --- a/port/host/camera.c
 +++ b/port/host/camera.c
-@@ -38,6 +38,23 @@
+@@ -34,10 +34,28 @@
+ 
+ #include <math.h>
+ #include <stdio.h>
++#include "hpbars.h"
+ 
  #define FN_CAMERA_INPUT  0x08A16794u   /* (?, float *yaw, float *pitch) */
  #define FN_CAMERA_ACTIVE 0x08AFA530u
  #define RA_CAMERA_ACTIVE 0x08AF8C50u   /* return address of the call at 0x08AF8C48 */
@@ -239,7 +269,7 @@ index 4bccbfe..1087cbc 100644
  
  static float   g_speed = CAMERA_SPEED_MIN;
  static uint64_t n_input_calls, n_yaw_set, n_pitch_set, n_active_calls, n_active_set;
-@@ -101,8 +118,50 @@ static void hook_camera_active(void (*original)(void)) {
+@@ -101,8 +119,53 @@ static void hook_camera_active(void (*original)(void)) {
      }
  }
  
@@ -268,13 +298,16 @@ index 4bccbfe..1087cbc 100644
 +        g_log_cam = cam; g_log_preset = preset; g_log_dist = g_dist;
 +        fprintf(stderr, "camera: preset %u, distance %.1f (%.1f to %.1f) at %.1fx\n", (unsigned)preset,
 +                (double)psp_read_f32(cam + 116), (double)psp_read_f32(cam + 76), (double)psp_read_f32(cam + 80), (double)g_dist);
++        hpbars_area();
 +    }
 +}
 +
 +static void hook_camera_set(void (*original)(void)) {
 +    n_set_calls++;
++    const uint32_t eye = psp_cpu.r[5], target = psp_cpu.r[6];
 +    camera_scale(psp_cpu.r[4]);
 +    original();
++    hpbars_camera(eye, target);   /* where the camera looks: ENEMY HEALTH BARS */
 +}
 +
 +void camera_set_distance(float f) {
@@ -290,7 +323,7 @@ index 4bccbfe..1087cbc 100644
      psp_hook_set(FN_CAMERA_INPUT, hook_camera_input);
      psp_hook_set(FN_CAMERA_ACTIVE, hook_camera_active);
  }
-@@ -111,4 +170,6 @@ void camera_report(FILE *out) {
+@@ -111,4 +174,6 @@ void camera_report(FILE *out) {
      fprintf(out, "  right-stick camera  input calls %llu (yaw set %llu, pitch set %llu); camera-active calls %llu (forced %llu); %.2fx\n",
              (unsigned long long)n_input_calls, (unsigned long long)n_yaw_set, (unsigned long long)n_pitch_set,
              (unsigned long long)n_active_calls, (unsigned long long)n_active_set, (double)g_speed);
@@ -298,7 +331,7 @@ index 4bccbfe..1087cbc 100644
 +            (unsigned long long)n_set_calls, (unsigned long long)n_scaled);
  }
 diff --git a/port/host/camera.h b/port/host/camera.h
-index eaa1936..343d4be 100644
+index eaa1936c54a09389899889e1d6d9695cb7b3d898..343d4beabd54b33c52d0604e5ce6ec0d02b29ec7 100644
 --- a/port/host/camera.h
 +++ b/port/host/camera.h
 @@ -37,6 +37,17 @@ void  camera_mouse(int dx, int dy, double dt);
@@ -321,7 +354,7 @@ index eaa1936..343d4be 100644
  float camera_y(void);
 diff --git a/port/host/fastpaths.c b/port/host/fastpaths.c
 new file mode 100644
-index 0000000..cdce35e
+index 0000000000000000000000000000000000000000..cdce35e36817564e36b3a33384e155eaf02e1055
 --- /dev/null
 +++ b/port/host/fastpaths.c
 @@ -0,0 +1,238 @@
@@ -565,7 +598,7 @@ index 0000000..cdce35e
 +}
 diff --git a/port/host/fastpaths.h b/port/host/fastpaths.h
 new file mode 100644
-index 0000000..c4c055c
+index 0000000000000000000000000000000000000000..c4c055c27f3f071e81e4197c7eb5ccbed3fafe37
 --- /dev/null
 +++ b/port/host/fastpaths.h
 @@ -0,0 +1,15 @@
@@ -585,10 +618,77 @@ index 0000000..c4c055c
 +
 +#endif
 diff --git a/port/host/framerate.c b/port/host/framerate.c
-index e85137e..7abf93e 100644
+index e85137ecf2cb5cd93fc88518793daa5071d1083d..8266792243242b06a2645d9a13194d39c6f52d60 100644
 --- a/port/host/framerate.c
 +++ b/port/host/framerate.c
-@@ -540,6 +540,8 @@ int framerate_normalize(int fps) { return fps >= 120 ? 120 : fps == 60 ? 60 : 30
+@@ -135,6 +135,8 @@
+ 
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
+ 
+ #define FN_SET_FRAME_RATE 0x08B81890u
+ #define FN_FRAME          0x08B85AB0u   /* the main loop's per-frame pacing call (from 0x08B86320) */
+@@ -336,6 +338,35 @@ static uint64_t g_served;
+ 
+ void framerate_set_log(void (*fn)(const char *fmt, ...)) { g_log = fn; }
+ 
++/* DLC items. Going into Multi Mode, the game looks for its 64 DLC item files
++ * (ms0:/PSP/GAME/<id>/ITM*.EDAT) one at a time, and its reader tries an .EDAT
++ * three times, 100 ms apart, before giving up: 0.2 s for each file that is
++ * not there, 13 s of the lobby's loading (on the PSP and PPSSPP alike).
++ * FN_FIO_TRIES gives the tries a failed read uses up -- 1 of 3 for an .EDAT
++ * (anything else is retried until it reads); for an .EDAT not on the memory
++ * stick the hook makes it 3, so the reader gives up after its first try with
++ * the result the retries would have ended in. A file that is there reads as
++ * before, retries and all. */
++#define FN_FIO_TRIES  0x08B8D998u   /* (path): tries a failed read uses up */
++#define RA_FIO_READ   0x08B8D730u   /* its call in a request's whole-file read */
++static unsigned g_dlc_skipped;
++static void hook_fio_tries(void (*original)(void)) {
++    const uint32_t ra = psp_cpu.r[31], p = psp_cpu.r[4];
++    original();
++    if (ra != RA_FIO_READ || psp_cpu.r[2] != 1 || p < 0x08800000u || p >= 0x0A000000u) return;
++    char guest[160];
++    size_t k = 0;
++    for (; k + 1 < sizeof guest; k++) { const char c = (char)psp_read8(p + (uint32_t)k); if (!c) break; guest[k] = c; }
++    guest[k] = 0;
++    if (strncmp(guest, "ms0:", 4) != 0) return;
++    char host[512];
++    struct stat st;
++    psp_io_host_path(guest, host, sizeof host);
++    if (stat(host, &st) == 0) return;
++    psp_cpu.r[2] = 3;
++    if (g_dlc_skipped++ == 0) fprintf(stderr, "file: DLC items that are not on the memory stick are skipped without the game's retries\n");
++}
++
+ static void hook_fio_request(void (*original)(void)) {
+     const uint64_t t0 = psp_sched_now_us();
+     const uint64_t prev = g_fio_n ? g_fio_at[(g_fio_n - 1) % FIO_RING] : t0;
+@@ -343,6 +374,21 @@ static void hook_fio_request(void (*original)(void)) {
+     const uint32_t type = req ? psp_read16(req + 20) & 0x7F : 0;
+     g_fio_at[g_fio_n++ % FIO_RING] = t0;
+     original();
++    {   /* test: a request that took over 50 ms (a memory-stick read that failed retries after 100 ms) */
++        const uint64_t us = psp_sched_now_us() - t0;
++        static unsigned slow;
++        if (us > 50000 && slow < 100 && req) {
++            slow++;
++            char path[72];
++            const uint32_t p = psp_read32(req + 32);
++            size_t k = 0;
++            if (p >= 0x08800000u && p < 0x0A000000u)
++                for (; k + 1 < sizeof path; k++) { const char c = (char)psp_read8(p + (uint32_t)k); if (!c) break; path[k] = c; }
++            path[k] = 0;
++            fprintf(stderr, "file: request type %u for \"%s\" took %.0f ms (result %d)\n", type, path, (double)us / 1000.0,
++                    (int)psp_read32(req + 24));
++        }
++    }
+     /* the first 400 requests: what was served, when, and by whom (load pacing) */
+     static int file_log = -1;
+     if (file_log < 0) { const char *e = getenv("PSP2I_FILE_LOG"); file_log = e && *e == '1'; }
+@@ -540,6 +586,8 @@ int framerate_normalize(int fps) { return fps >= 120 ? 120 : fps == 60 ? 60 : 30
  static int rate_for(int target) { return target == 120 ? 2 : 1; }
  
  static int g_reissuing;  /* hook_frame re-issues the game's request itself (a new target) */
@@ -597,7 +697,7 @@ index e85137e..7abf93e 100644
  
  static void hook_set_frame_rate(void (*original)(void)) {
      const uint32_t asked = psp_cpu.r[4];                /* $a0: fps */
-@@ -549,6 +551,7 @@ static void hook_set_frame_rate(void (*original)(void)) {
+@@ -549,6 +597,7 @@ static void hook_set_frame_rate(void (*original)(void)) {
      if (!g_reissuing && g_base > 0 && (int)asked == g_asked) return;
      g_asked = (int)asked;
      if (g_target >= 60 && (asked == 30 || asked == 20 || asked == 60)) psp_cpu.r[4] = (uint32_t)g_target;
@@ -605,7 +705,7 @@ index e85137e..7abf93e 100644
      else if (rate_for(g_target) == 2 && asked > 0 && asked < 30) psp_cpu.r[4] = asked * 2;   /* 15 at 120 Hz */
      g_base = g_applied = (int)psp_cpu.r[4];
      g_debt = 0;
-@@ -563,12 +566,15 @@ static void hook_set_frame_rate(void (*original)(void)) {
+@@ -563,12 +612,15 @@ static void hook_set_frame_rate(void (*original)(void)) {
   * carried over (g_debt) and each frame takes the rate whose step is nearest
   * it: 25 ms frames alternate 60 and 30, and the steps add up to the time
   * that passed. */
@@ -622,7 +722,7 @@ index e85137e..7abf93e 100644
      double best = 1e9;
      for (size_t k = 0; k < sizeof RATES / sizeof RATES[0]; k++) {
          if (RATES[k] > g_base) continue;
-@@ -577,6 +583,7 @@ static void adapt(double secs) {
+@@ -577,6 +629,7 @@ static void adapt(double secs) {
      }
      g_debt -= 1.0 / eff;
      if (g_debt < -1.0 / 30.0) g_debt = -1.0 / 30.0;  /* short frames (fast loading) run ahead by at most a frame */
@@ -630,7 +730,7 @@ index e85137e..7abf93e 100644
      if (eff == g_applied) return;
      psp_fn_t fill = psp_lookup(FN_TIMING_FILL);
      if (!fill) return;
-@@ -588,10 +595,11 @@ static void adapt(double secs) {
+@@ -588,10 +641,11 @@ static void adapt(double secs) {
      psp_cpu = saved;
      const uint32_t obj = psp_read32(FPS_OBJECT_PTR);
      if (obj) psp_write32(obj + 4, (uint32_t)eff);
@@ -645,7 +745,7 @@ index e85137e..7abf93e 100644
      }
      g_applied = eff;
  }
-@@ -647,9 +655,20 @@ static void hook_frame(void (*original)(void)) {
+@@ -647,9 +701,20 @@ static void hook_frame(void (*original)(void)) {
  
  unsigned long long framerate_late_frames(void) { return g_late_frames; }
  
@@ -666,7 +766,7 @@ index e85137e..7abf93e 100644
      /* Both hooks always: at a 30 fps target they pass everything through
       * unchanged, and they are what lets the target change at run time. */
      psp_hook_set(FN_SET_FRAME_RATE, hook_set_frame_rate);
-@@ -662,13 +681,15 @@ void framerate_init(int fps) {
+@@ -662,13 +727,16 @@ void framerate_init(int fps) {
      psp_hook_set(FN_STEPPED_UPD, hook_stepped_update);
      psp_hook_set(FN_HUD_SHOW, hook_hud_show);
      psp_hook_set(FN_SLOT_CALL, hook_slot_call);
@@ -677,8 +777,9 @@ index e85137e..7abf93e 100644
 -    psp_hook_set(FN_FIO_CHECK, hook_fio_check);
 -    psp_hook_set(FN_LOAD_WAIT, hook_load_wait);
 -    psp_hook_set(FN_LOAD_FRAME, hook_load_frame);
++    psp_hook_set(FN_FIO_REQUEST, hook_fio_request);   /* always: it logs slow requests (test) */
++    psp_hook_set(FN_FIO_TRIES, hook_fio_tries);       /* always: missing DLC items without the retries */
 +    if (g_fast_load) {                     /* the loading speed-ups (see framerate_set_fast_load) */
-+        psp_hook_set(FN_FIO_REQUEST, hook_fio_request);
 +        psp_hook_set(FN_FIO_TAKE, hook_fio_take);
 +        psp_hook_set(FN_FIO_DONE_A, hook_fio_done);
 +        psp_hook_set(FN_FIO_DONE_B, hook_fio_done);
@@ -690,7 +791,7 @@ index e85137e..7abf93e 100644
          fprintf(stderr, "framerate: %d fps (the game's 30/20 fps requests run at %d through its own timing%s)\n",
                  g_target, g_target, g_target == 120 ? "; the display refreshes at 120 Hz" : "");
 diff --git a/port/host/framerate.h b/port/host/framerate.h
-index 2c49b70..606b411 100644
+index 2c49b70636b83a7a43cba51836bee5cfe57ae337..606b41103a1bc90105ba096c09c537f07fd4b271 100644
 --- a/port/host/framerate.h
 +++ b/port/host/framerate.h
 @@ -3,7 +3,12 @@
@@ -715,7 +816,7 @@ index 2c49b70..606b411 100644
  
  #endif /* PSP2I_FRAMERATE_H */
 diff --git a/port/host/gl_ge.c b/port/host/gl_ge.c
-index 45e5afc..ba7aaf4 100644
+index 45e5afc9876c99688d548aa15621d9bb899eeaab..2608cfa774fee973cb26e25b5d2ee1825818bf9d 100644
 --- a/port/host/gl_ge.c
 +++ b/port/host/gl_ge.c
 @@ -31,11 +31,15 @@
@@ -2186,6 +2287,15 @@ index 45e5afc..ba7aaf4 100644
          const uint8_t *m = (const uint8_t *)glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, (GLsizeiptr)g_pbo_bytes[best], GL_MAP_READ_BIT);
          if (!m) { glBindBuffer(GL_PIXEL_PACK_BUFFER, 0); break; }
          static uint32_t lut[4][3][256];
+@@ -1762,7 +2705,7 @@ GLSL_HEADER
+ "  }\n"
+ "  c *= P1.x;\n"
+ "  c = mix(vec3(dot(c, L)), c, P1.y);\n"
+-"  o_c = vec4(clamp(c, 0.0, 1.0), 1.0);\n"
++"  o_c = vec4(clamp(c, 0.0, 1.0), P1.w > 0.5 ? texture(F, v_uv).a : 1.0);\n"
+ "}\n";
+ 
+ /* The plain picture: no post-processing (overlays drawn with this program). */
 @@ -1785,6 +2728,71 @@ static int blit_ready(void) {
      return 1;
  }
@@ -2267,7 +2377,7 @@ index 45e5afc..ba7aaf4 100644
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
  }
-@@ -1820,9 +2828,10 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
+@@ -1820,16 +2828,25 @@ int gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
      if (!blit_ready() || (addr & 0x0F000000u) != 0x04000000u) return 0;
      rt_entry *t = rt_find(vram_off(addr), stride, fmt);
      if (!t || !t->dirty || t->w < (uint32_t)w || t->h < (uint32_t)h) return 0;
@@ -2279,16 +2389,48 @@ index 45e5afc..ba7aaf4 100644
      n_present_direct++;
      return 1;
  }
-@@ -1855,7 +2864,7 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
+ 
+ /* A small 0xAARRGGBB image drawn over the window at x, y (top-left origin),
+  * scaled to vw x vh, without clearing (the FPS counter). */
++static int overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch, int blend);
+ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch) {
++    return overlay(px, w, h, x, y, vw, vh, cw, ch, 0);
++}
++/* The same, see-through where the image's alpha says (0xAARRGGBB). */
++int gl_draw_overlay_blend(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch) {
++    return overlay(px, w, h, x, y, vw, vh, cw, ch, 1);
++}
++static int overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch, int blend) {
+     tl_flush();
+     static GLuint tex;
+     static int tw, th;
+@@ -1847,7 +2864,11 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
+     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+     glDisable(GL_SCISSOR_TEST);
+-    glDisable(GL_BLEND);
++    if (blend) {
++        glEnable(GL_BLEND);
++        glBlendEquationSeparate(GL_FUNC_ADD, GL_FUNC_ADD);
++        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
++    } else glDisable(GL_BLEND);
+     glDisable(GL_DEPTH_TEST);
+     glColorMask(1, 1, 1, 1);
+     glViewport(x, ch - y - vh, vw, vh);
+@@ -1855,9 +2876,11 @@ int gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int
      glUseProgram(g_bprog);
      glUniform4f(u_bscale, 1.0f, 1.0f, 0.0f, 0.0f);
      blit_plain();
 -    glBindSampler(0, sampler(0, 1, 1));
++    if (blend) glUniform4f(u_bp1, 1.0f, 1.0f, 1.0f, 1.0f);   /* P1.w: the texture's alpha out */
 +    glBindSampler(0, sampler(0, 1, 1, 0));
      glBindVertexArray(g_xvao);
      glDrawArrays(GL_TRIANGLES, 0, 3);
++    if (blend) glDisable(GL_BLEND);
      return 0;
-@@ -1887,7 +2896,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
+ }
+ 
+@@ -1887,7 +2910,23 @@ int gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh
  
  /* ---- setup ------------------------------------------------------------------------------------------- */
  
@@ -2313,7 +2455,7 @@ index 45e5afc..ba7aaf4 100644
  
  static void prog_uniforms(draw_prog *p) {
      p->vp = glGetUniformLocation(p->prog, "vp");
-@@ -1895,12 +2920,15 @@ static void prog_uniforms(draw_prog *p) {
+@@ -1895,12 +2934,15 @@ static void prog_uniforms(draw_prog *p) {
      p->tf = glGetUniformLocation(p->prog, "tf");
      p->at = glGetUniformLocation(p->prog, "at");
      p->misc = glGetUniformLocation(p->prog, "misc");
@@ -2329,7 +2471,7 @@ index 45e5afc..ba7aaf4 100644
  static void tl_init(void) {
  #ifndef PSP2I_GLES
      if (!p_glTexBuffer || !p_glUniform4fv || !p_glUniform4iv || !p_glDrawElements || !p_glCullFace || !p_glFrontFace) {
-@@ -1909,6 +2937,7 @@ static void tl_init(void) {
+@@ -1909,6 +2951,7 @@ static void tl_init(void) {
      }
      g_tlp.prog = gl_program("ge vertex work", TLVS_SRC, FS_SRC);
      if (!g_tlp.prog) { fprintf(stderr, "gl: the vertex work stays on the CPU\n"); return; }
@@ -2337,7 +2479,7 @@ index 45e5afc..ba7aaf4 100644
      prog_uniforms(&g_tlp);
      u_tl_u = glGetUniformLocation(g_tlp.prog, "U");
      for (int k = 0; k < 4; k++) {
-@@ -1943,14 +2972,86 @@ static void tl_init(void) {
+@@ -1943,14 +2986,86 @@ static void tl_init(void) {
      glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)TLIB_BYTES, NULL, GL_STREAM_DRAW);
      glBindVertexArray(0);
      if (glGetError() != GL_NO_ERROR) { fprintf(stderr, "gl: vertex work setup failed; it stays on the CPU\n"); g_tlp.prog = 0; return; }
@@ -2425,7 +2567,7 @@ index 45e5afc..ba7aaf4 100644
      g_dp.prog = g_prog;
      prog_uniforms(&g_dp);
      g_xprog = gl_program("transfer", XVS_SRC, XFS_SRC);
-@@ -1972,9 +3073,11 @@ int gl_ge_init(void) {
+@@ -1972,9 +3087,11 @@ int gl_ge_init(void) {
      glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)0);
      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)16);
      glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, (GLsizei)sizeof(psp_gpu_vertex), (const void *)24);
@@ -2437,7 +2579,7 @@ index 45e5afc..ba7aaf4 100644
      glGenVertexArrays(1, &g_xvao);                        /* attribute-less draws */
      glBindVertexArray(0);
  
-@@ -1991,6 +3094,7 @@ int gl_ge_init(void) {
+@@ -1991,6 +3108,7 @@ int gl_ge_init(void) {
      g_ok = 1;
      psp_gpu_set_backend(&GL_BACKEND);
      psp_mem_set_vram_hook(gl_vram_hook);
@@ -2445,7 +2587,7 @@ index 45e5afc..ba7aaf4 100644
      fprintf(stderr, "gl: rendering on the GPU (%s; %s)\n", (const char *)glGetString(GL_RENDERER), (const char *)glGetString(GL_VERSION));
      return 0;
  }
-@@ -2002,6 +3106,11 @@ void gl_ge_report(FILE *out) {
+@@ -2002,6 +3120,11 @@ void gl_ge_report(FILE *out) {
              (unsigned long long)n_draws, (unsigned long long)n_tris, (unsigned long long)n_uploads,
              (unsigned long long)n_readbacks, (unsigned long long)n_tex_decodes,
              (unsigned long long)n_rt_tex, (unsigned long long)n_approx);
@@ -2457,7 +2599,7 @@ index 45e5afc..ba7aaf4 100644
      fprintf(out, "  gl vertex work      %llu draws transformed and lit on the GPU%s\n", (unsigned long long)n_tl_draws,
              g_tlp.prog ? "" : " (unavailable: on the CPU)");
      fprintf(out, "  gl merged draws     %llu merged into the draw before; %llu GL draws for them\n",
-@@ -2019,3 +3128,85 @@ void gl_ge_report(FILE *out) {
+@@ -2019,3 +3142,85 @@ void gl_ge_report(FILE *out) {
      fprintf(out, "  gl present direct   %llu vblanks drawn straight from the render target\n",
              (unsigned long long)n_present_direct);
  }
@@ -2544,10 +2686,18 @@ index 45e5afc..ba7aaf4 100644
 +    return 1;
 +}
 diff --git a/port/host/gl_ge.h b/port/host/gl_ge.h
-index 86078fe..e06b810 100644
+index 86078fee0e1f931a9b169f5ddcf740d337f418a2..3c5ead8ea49ffa1f40fca9c99c293b338aec31b0 100644
 --- a/port/host/gl_ge.h
 +++ b/port/host/gl_ge.h
-@@ -36,4 +36,37 @@ void gl_platform_swap(void);
+@@ -21,6 +21,7 @@ int  gl_ge_present_direct(uint32_t addr, uint32_t stride, int fmt, int w, int h,
+                           int x, int y, int vw, int vh, int cw, int ch);
+ /* A small 0xAARRGGBB image over the window, scaled to vw x vh at x, y. */
+ int  gl_draw_overlay(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch);
++int  gl_draw_overlay_blend(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch);  /* see-through by the image's alpha */
+ int  gl_blit_frame(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch);
+ void gl_ge_report(FILE *out);
+ /* Texture replacement: fn(pixel address) -> RGBA (w x h) or NULL; gen() changes when the images do. */
+@@ -36,4 +37,37 @@ void gl_platform_swap(void);
  void gl_platform_release(void);         /* the context leaves this thread */
  int  gl_platform_bind(void);             /* ... and is made current on this one */
  
@@ -2586,7 +2736,7 @@ index 86078fe..e06b810 100644
 +void gl_ge_texlog_done(void);
 +int  gl_ge_debug_take(uint8_t **rgb, size_t *rgb_len, uint8_t **txt, size_t *txt_len);
 diff --git a/port/host/gl_load.c b/port/host/gl_load.c
-index e1fac95..96bafa8 100644
+index e1fac951638b7fe33d19abe1f647c745029aa108..96bafa81c70b3f2288be46e14345c9361ac11455 100644
 --- a/port/host/gl_load.c
 +++ b/port/host/gl_load.c
 @@ -48,6 +48,7 @@ GLuint gl_program(const char *what, const char *vs, const char *fs) {
@@ -2598,7 +2748,7 @@ index e1fac95..96bafa8 100644
      glLinkProgram(p);
      glDeleteShader(v);
 diff --git a/port/host/gl_load.h b/port/host/gl_load.h
-index 6513d39..fb1a340 100644
+index 6513d398090b7579c5603eb881846b9f9a2a5fe4..fb1a34065983196165c55970b362d2e9658d6dcd 100644
 --- a/port/host/gl_load.h
 +++ b/port/host/gl_load.h
 @@ -30,6 +30,7 @@ typedef struct __GLsync *GLsync;
@@ -2669,7 +2819,7 @@ index 6513d39..fb1a340 100644
  #define glVertexAttribPointer p_glVertexAttribPointer
 diff --git a/port/host/h264_static.c b/port/host/h264_static.c
 new file mode 100644
-index 0000000..4f1759c
+index 0000000000000000000000000000000000000000..4f1759c199b0055b78c893e0f560d87616dbc794
 --- /dev/null
 +++ b/port/host/h264_static.c
 @@ -0,0 +1,117 @@
@@ -2792,7 +2942,7 @@ index 0000000..4f1759c
 +#endif
 diff --git a/port/host/h264_static.h b/port/host/h264_static.h
 new file mode 100644
-index 0000000..63fe912
+index 0000000000000000000000000000000000000000..63fe912ff8f7731c43dc883fa778a09b04955aa2
 --- /dev/null
 +++ b/port/host/h264_static.h
 @@ -0,0 +1,7 @@
@@ -2803,8 +2953,311 @@ index 0000000..63fe912
 +int h264_static_init(void);     /* registers the codec; -1 when built without it */
 +
 +#endif
+diff --git a/port/host/hpbars.c b/port/host/hpbars.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..e38dd1502dffd983a841dbf085ebb925d4e0b053
+--- /dev/null
++++ b/port/host/hpbars.c
+@@ -0,0 +1,278 @@
++/* ENEMY HEALTH BARS: a small bar over each enemy near the player.
++ *
++ * Every enemy is an object whose vtable is 0x08E18788 -- the one the game's
++ * enemy code holds when it takes a hit (0x0890EC30 passes it to the damage
++ * reckoning 0x088632C4), in both missions tested and for every kind of enemy
++ * hit there. In it: +0x40 points at its status (HP now at +36, at most at
++ * +40), +0xC0 is its place on the ground and +0x2F0 a point high on its body.
++ * (+0xB90/+0xBE0 point at the next enemy's status: not used.) The objects
++ * are found by a slow sweep of the heap (a slice each vblank) and checked
++ * every frame.
++ *
++ * The camera: 0x08AFA714's eye and target (host/camera.c), and the scene's
++ * projection as the GE last drew it (psp_gpu_scene_proj): a point on screen
++ * is the projection of its place seen from the eye towards the target.
++ * Worked out on the vblank thread, drawn by the presenting one. */
++
++#include "hpbars.h"
++#include "rpage.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/mem.h>
++#include <psprecomp/render.h>
++
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define VT_ENEMY      0x08E18788u
++#define EN_STATUS     0x40u
++#define EN_GROUND     0xC0u
++#define EN_HIGH       0x2F0u
++#define ST_HP         36u
++#define ST_MAX        40u
++#define HEAP_LO       0x08F00000u
++#define HEAP_HI       0x09B80000u
++#define SWEEP         0x10000u      /* bytes a vblank: the heap in about 3 s */
++#define RANGE         450.0f        /* bars for enemies this near the camera's target */
++#define OVER          4.0f          /* the bar this far over the enemy's high point */
++
++volatile int g_hpbars;
++
++enum { MAX_EN = 96 };
++static struct {
++    uint32_t obj;
++    float h;            /* height of the bar over the ground, smoothed */
++} g_en[MAX_EN];
++static int g_nen;
++static uint32_t g_sweep = HEAP_LO;
++static volatile float g_eye[3], g_tgt[3];
++static volatile int g_cam;
++
++static int ram(uint32_t a) { return a >= 0x08800000u && a < 0x09FFF000u; }
++
++void hpbars_enemy_param(void) {}
++static void hook_hp_sub(void (*original)(void));
++void hpbars_init(void) { psp_hook_set(0x088672C4u, hook_hp_sub); }
++
++void hpbars_camera(uint32_t eye, uint32_t target) {
++    if (!ram(eye) || !ram(target)) return;
++    for (int k = 0; k < 3; k++) { g_eye[k] = psp_read_f32(eye + 4 * k); g_tgt[k] = psp_read_f32(target + 4 * k); }
++    g_cam = 1;
++}
++
++/* Enemies: 0x08E18788. */
++static int enemy_vt(uint32_t w) { return w == VT_ENEMY; }
++static int enemy(uint32_t v) {
++    if (!enemy_vt(psp_read32(v))) return 0;
++    const uint32_t st = psp_read32(v + EN_STATUS);
++    if (!ram(st) || (st & 3)) return 0;
++    const uint32_t hp = psp_read32(st + ST_HP), max = psp_read32(st + ST_MAX);
++    return max && max <= 10000000u && hp <= max;
++}
++
++/* BOSSES. A boss is hit through the same HP reckoning (0x088672C4, on a copy
++ * of its status) but is not an ordinary enemy object, and where it is on
++ * screen is not kept the same way: its health shows as a wide bar at the top
++ * of the screen. A hit whose status is no ordinary enemy's (by its HP at
++ * most) and not yours names a boss; the object holding that status at +0x40
++ * is then looked for in the heap (De Rol Le's body: vtable 0x08E450C8).
++ * Its breakable parts have their own HP and are not shown. */
++#define SCAN_LO 0x08F00000u
++#define SCAN_HI 0x09D80000u
++#define POOL_LO 0x09B80000u
++#define POOL_HI 0x09D80000u
++#define PLAYER_PTR 0x08ED52F8u
++#define VT_PLAYER 0x08E335D0u
++#define VT_PARTNER 0x08E1AE50u   /* partners and other allies */
++static volatile int g_area_new;
++void hpbars_area(void) { g_area_new = 1; }
++
++static volatile uint32_t g_boss_want;          /* a hit's HP at most, of something that may be a boss */
++static uint32_t g_boss_obj, g_boss_max, g_boss_tried[8];
++static int g_nboss_tried;
++
++static uint32_t player_max(void) {
++    const uint32_t me = psp_read32(PLAYER_PTR);
++    if (!ram(me)) return 0;
++    const uint32_t st = psp_read32(me + 0x40);
++    return ram(st) ? psp_read32(st + ST_MAX) : 0;
++}
++static int known_max(uint32_t max) {            /* an ordinary enemy's, as far as the tracking knows */
++    for (int k = 0; k < g_nen; k++) {
++        const uint32_t o = g_en[k].obj;
++        if (psp_read32(o) != VT_ENEMY) continue;
++        const uint32_t st = psp_read32(o + EN_STATUS);
++        if (ram(st) && psp_read32(st + ST_MAX) == max) return 1;
++    }
++    return 0;
++}
++
++static void hook_hp_sub(void (*original)(void)) {
++    const uint32_t a0 = psp_cpu.r[4];
++    const uint32_t max = ram(a0) ? psp_read32(a0 + ST_MAX) : 0;
++    original();
++    if (g_hpbars && max && max <= 10000000u && max != g_boss_max && max != player_max() && !known_max(max))
++        g_boss_want = max;
++}
++
++static int vt_like(uint32_t v) { return v >= 0x08D00000u && v < 0x08F00000u; }
++static int boss_alive(void) {
++    if (!g_boss_obj || !vt_like(psp_read32(g_boss_obj))) return 0;
++    const uint32_t st = psp_read32(g_boss_obj + EN_STATUS);
++    if (!ram(st)) return 0;
++    const uint32_t hp = psp_read32(st + ST_HP), max = psp_read32(st + ST_MAX);
++    return max == g_boss_max && hp > 0 && hp <= max;
++}
++
++/* The object holding a status with this HP at most at +0x40 (one pass). */
++static void find_boss(uint32_t max) {
++    for (int i = 0; i < g_nboss_tried; i++) if (g_boss_tried[i] == max) return;
++    if (g_nboss_tried < 8) g_boss_tried[g_nboss_tried++] = max;
++    for (uint32_t h = SCAN_LO + 0x40; h < SCAN_HI; h += 4) {
++        const uint32_t st = psp_read32(h);
++        if (st < POOL_LO || st >= POOL_HI || (st & 3)) continue;
++        if (psp_read32(st + ST_MAX) != max || psp_read32(st + ST_HP) > max) continue;
++        const uint32_t o = h - 0x40, vt = psp_read32(o);
++        if (!vt_like(vt) || vt == VT_PLAYER || vt == VT_PARTNER || vt == VT_ENEMY) continue;
++        g_boss_obj = o; g_boss_max = max;
++        return;
++    }
++}
++
++static void track_boss(void) {
++    const uint32_t want = g_boss_want;
++    if (want) { g_boss_want = 0; if (!boss_alive() || want != g_boss_max) find_boss(want); }
++    if (!boss_alive()) {
++        g_boss_obj = 0; g_boss_max = 0;
++    }
++}
++
++/* A new area: forget the boss. */
++static void area_check(void) {
++    if (!g_area_new) return;
++    g_area_new = 0;
++    g_boss_obj = 0; g_boss_max = 0; g_nboss_tried = 0;
++}
++
++/* A slice of the heap swept for enemy objects; the known ones checked. */
++static void track(void) {
++    int n = 0;
++    for (int i = 0; i < g_nen; i++) if (enemy(g_en[i].obj)) { if (n != i) g_en[n] = g_en[i]; n++; }
++    g_nen = n;
++    const uint32_t end = g_sweep + SWEEP;
++    for (uint32_t a = g_sweep; a < end && a < HEAP_HI; a += 16) {
++        if (!enemy_vt(psp_read32(a)) || g_nen == MAX_EN || !enemy(a)) continue;
++        int known = 0;
++        for (int i = 0; i < g_nen && !known; i++) known = g_en[i].obj == a;
++        if (known) continue;
++        const int i = g_nen++;
++        g_en[i].obj = a;
++        g_en[i].h = -1.0f;
++    }
++    g_sweep = end >= HEAP_HI ? HEAP_LO : end;
++}
++
++/* The bar's picture: a dark frame, the HP part green to yellow to red. */
++enum { BW = 26, BH = 4 };
++enum { BOSS_W = 200, BOSS_H = 6 };
++static void bar_image_wh(uint32_t *px, int w, int h, float f) {
++    const int fill = f <= 0.0f ? 0 : (int)(f * (w - 2) + 0.999f);
++    uint32_t c;
++    if (f > 0.5f)       c = 0x30E040u;      /* green */
++    else if (f > 0.25f) c = 0xF0D030u;      /* yellow */
++    else                c = 0xF04030u;      /* red */
++    const uint32_t col = 0xE0000000u | c;  /* the overlay takes ARGB words */
++    for (int y = 0; y < h; y++)
++        for (int x = 0; x < w; x++) {
++            const int edge = y == 0 || y == h - 1 || x == 0 || x == w - 1;
++            px[y * w + x] = edge ? 0xC0000000u : (x - 1 < fill ? col : 0x90202020u);
++        }
++}
++static void bar_image(uint32_t *px, float f) { bar_image_wh(px, BW, BH, f); }
++
++/* The bars to draw, worked out on the vblank thread (where the game's RAM
++ * reads as it should) and drawn by the presenting one. */
++enum { MAX_BARS = 48 };
++static struct { float x, y, f; } g_bars[2][MAX_BARS];
++static volatile int g_nbars[2], g_cur;
++static float g_bossf[2];   /* < 0: no boss bar */
++
++void hpbars_vblank(void) {
++    const int w_ = g_cur ^ 1;
++    int nb = 0;
++    if (!g_hpbars) { g_nen = 0; g_nbars[w_] = 0; g_bossf[w_] = -1.0f; g_cur = w_; return; }
++    track();
++    area_check();
++    track_boss();
++    float P[16];
++    psp_gpu_scene_proj(P);
++    if (g_cam && g_nen && P[0] > 0.1f && P[5] > 0.1f) {
++        const float ex = g_eye[0], ey = g_eye[1], ez = g_eye[2];
++        float f[3] = { g_tgt[0] - ex, g_tgt[1] - ey, g_tgt[2] - ez };
++        float l = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
++        float r[3] = { -f[2], 0.0f, f[0] };                  /* f x (0,1,0) */
++        const float lr = sqrtf(r[0] * r[0] + r[2] * r[2]);
++        if (l > 1e-3f && lr > 1e-3f) {
++            for (int k = 0; k < 3; k++) f[k] /= l;
++            r[0] /= lr * l; r[2] /= lr * l;
++            const float rl = sqrtf(r[0] * r[0] + r[2] * r[2]);
++            r[0] /= rl; r[2] /= rl;
++            const float u[3] = { r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0] };
++            for (int i = 0; i < g_nen && nb < MAX_BARS; i++) {
++                const uint32_t o = g_en[i].obj, st = psp_read32(o + EN_STATUS);
++                const uint32_t hp = psp_read32(st + ST_HP), max = psp_read32(st + ST_MAX);
++                if (!hp || !max || hp > max || max > 10000000u) continue;
++                const float x = psp_read_f32(o + EN_GROUND), gy = psp_read_f32(o + EN_GROUND + 4), z = psp_read_f32(o + EN_GROUND + 8);
++                if (hp >= max) continue;                  /* a bar once it has been hurt */
++                if (!isfinite(x) || !isfinite(gy) || !isfinite(z) || (x == 0.0f && z == 0.0f)) continue;
++                /* The bar's height: the body's high point over the ground, smoothed hard so
++                 * that it keeps still while the enemy flinches and swings. */
++                const float hx = psp_read_f32(o + EN_HIGH), hy = psp_read_f32(o + EN_HIGH + 4), hz = psp_read_f32(o + EN_HIGH + 8);
++                float t = 20.0f;
++                if (isfinite(hx) && isfinite(hy) && isfinite(hz) && fabsf(hx - x) + fabsf(hz - z) < 60.0f && hy > gy && hy - gy < 120.0f) t = hy - gy;
++                if (g_en[i].h < 0.0f) g_en[i].h = t;
++                else if (t > g_en[i].h) g_en[i].h += (t - g_en[i].h) * 0.01f;
++                const float y = gy + g_en[i].h + OVER;
++                if (fabsf(x - g_tgt[0]) + fabsf(z - g_tgt[2]) > RANGE) continue;
++                const float dx = x - ex, dy = y - ey, dz = z - ez;
++                const float w = dx * f[0] + dy * f[1] + dz * f[2];
++                if (w < 5.0f) continue;
++                const float sx = (dx * r[0] + dy * r[1] + dz * r[2]) * P[0] / w;
++                const float sy = (dx * u[0] + dy * u[1] + dz * u[2]) * P[5] / w;
++                if (fabsf(sx) > 1.1f || fabsf(sy) > 1.1f) continue;
++                g_bars[w_][nb].x = (sx * 0.5f + 0.5f) * 480.0f;
++                g_bars[w_][nb].y = (0.5f - sy * 0.5f) * 272.0f;
++                g_bars[w_][nb].f = (float)hp / (float)max;
++                nb++;
++            }
++        }
++    }
++    g_bossf[w_] = -1.0f;
++    if (boss_alive()) {
++        const uint32_t st = psp_read32(g_boss_obj + EN_STATUS);
++        g_bossf[w_] = (float)psp_read32(st + ST_HP) / (float)g_boss_max;
++    }
++    g_nbars[w_] = nb;
++    g_cur = w_;
++}
++
++void hpbars_frame(int vx, int vy, int vw, int vh, int cw, int ch, int (*draw)(const uint32_t *, int, int, int, int, int, int, int, int)) {
++    if (!g_hpbars) return;
++    const int c = g_cur, nb = g_nbars[c];
++    static uint32_t px[BW * BH];
++    for (int i = 0; i < nb; i++) {
++        bar_image(px, g_bars[c][i].f);
++        const int dw = BW * vw / 480, dh = BH * vh / 272;
++        const int dxs = vx + (int)((g_bars[c][i].x - BW * 0.5f) * vw / 480.0f), dys = vy + (int)((g_bars[c][i].y - BH * 0.5f) * vh / 272.0f);
++        draw(px, BW, BH, dxs, dys, dw, dh, cw, ch);
++    }
++    if (g_bossf[c] >= 0.0f) {                     /* the boss: top centre */
++        static uint32_t bpx[BOSS_W * BOSS_H];
++        bar_image_wh(bpx, BOSS_W, BOSS_H, g_bossf[c]);
++        const int bx = (480 - BOSS_W) / 2, by = 5;   /* level with the tops of the target window and the map */
++        draw(bpx, BOSS_W, BOSS_H, vx + bx * vw / 480, vy + by * vh / 272, BOSS_W * vw / 480, BOSS_H * vh / 272, cw, ch);
++    }
++}
+diff --git a/port/host/hpbars.h b/port/host/hpbars.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9cebb0fa89d8dd96620f782c4ac27cdd7e34004c
+--- /dev/null
++++ b/port/host/hpbars.h
+@@ -0,0 +1,13 @@
++#ifndef HPBARS_H
++#define HPBARS_H
++#include <stdint.h>
++extern volatile int g_hpbars;          /* ENEMY HEALTH BARS (off by default) */
++void hpbars_init(void);
++void hpbars_area(void);                /* an area loaded */
++void hpbars_enemy_param(void);         /* EnemyParam ran: the next status set is an enemy's */
++void hpbars_camera(uint32_t eye, uint32_t target);
++void hpbars_vblank(void);              /* each vblank, on the vblank thread: find enemies, place the bars */
++/* Each presented frame: the bars over the game's picture at (vx, vy, vw, vh) on a cw x ch canvas. */
++void hpbars_frame(int vx, int vy, int vw, int vh, int cw, int ch,
++                  int (*draw)(const uint32_t *px, int w, int h, int x, int y, int vw, int vh, int cw, int ch));
++#endif
 diff --git a/port/host/main.c b/port/host/main.c
-index 539b81d..3cd6a58 100644
+index 539b81d7538f782959c2a237285ff8f7bb087297..3cd6a5816f7fdb09ee2971484f4162d59dbaf106 100644
 --- a/port/host/main.c
 +++ b/port/host/main.c
 @@ -447,8 +447,8 @@ static void draw_dist_apply(void) {
@@ -2827,28 +3280,30 @@ index 539b81d..3cd6a58 100644
      g_menu.test_ticks = g_test_ticks;
      g_menu.draw_dist = g_draw_dist;
 diff --git a/port/host/menu.c b/port/host/menu.c
-index 14f45b6..9c7e834 100644
+index 14f45b6796b0eacc9afa58a02005a0fbcded1b7b..e97aa565815c4f26a7a1a73797d3bf3091a0517b 100644
 --- a/port/host/menu.c
 +++ b/port/host/menu.c
-@@ -21,8 +21,16 @@ void menu_init(menu_state *m, int fps, int show_fps) {
+@@ -21,8 +21,18 @@ void menu_init(menu_state *m, int fps, int show_fps) {
      m->touch_alpha = TOUCH_ALPHA_DEFAULT;
      postfx_defaults(&m->post);
      m->rs_on = 1;
 +    m->cam_dist = MENU_CD_DEFAULT;
 +    m->bubble = MENU_BUB_DEFAULT;
 +    m->dark_menu = 0;
++    m->boost_road = 1;
++    m->r_instant = 1;
      m->gpu_vertex = 1;
 -    m->hidden = MENU_BIT(MENU_TOUCH_COLOR) | MENU_BIT(MENU_TOUCH_ALPHA);   /* the touch host shows them */
 +    m->hidden = MENU_BIT(MENU_TOUCH_COLOR) | MENU_BIT(MENU_TOUCH_ALPHA)    /* the touch host shows them */
 +              | MENU_BIT(MENU_FOG) | MENU_BIT(MENU_ANISO)                 /* the Switch host shows them */
 +              | MENU_BIT(MENU_MIPMAPS) | MENU_BIT(MENU_CUSTOM_TEX)
-+              | MENU_BIT(MENU_GAMEPLAY) | MENU_BIT(MENU_CAM_DIST) | MENU_BIT(MENU_MULTI_BOOST) | MENU_BIT(MENU_BUBBLE) | MENU_BIT(MENU_PAL_SWAP) | MENU_BIT(MENU_DARK_MENU); /* the Switch host shows them */
++              | MENU_BIT(MENU_GAMEPLAY) | MENU_BIT(MENU_CAM_DIST) | MENU_BIT(MENU_MULTI_BOOST) | MENU_BIT(MENU_BOOST_ROAD) | MENU_BIT(MENU_HP_BARS) | MENU_BIT(MENU_BUBBLE) | MENU_BIT(MENU_PAL_SWAP) | MENU_BIT(MENU_DARK_MENU); /* the Switch host shows them */
 +    m->mipmaps = 1;
 +    m->fog = 1;
  }
  
  static const char *const TOUCH_NAMES[TOUCH_COLORS] = { "DEFAULT", "WHITE", "BLACK", "YELLOW", "CYAN", "PINK" };
-@@ -98,6 +106,17 @@ uint32_t menu_inputs_from_psp(uint32_t psp, uint8_t ax, uint8_t ay) {
+@@ -98,6 +108,17 @@ uint32_t menu_inputs_from_psp(uint32_t psp, uint8_t ax, uint8_t ay) {
  
  float menu_rs_speed(const menu_state *m) { return 1.0f + 0.25f * (float)m->rs_step; }
  
@@ -2866,7 +3321,7 @@ index 14f45b6..9c7e834 100644
  int menu_deadzone_pct(const menu_state *m) { return 5 * m->deadzone; }
  void menu_set_deadzone_pct(menu_state *m, int pct) {
      const int k = (pct + 2) / 5;
-@@ -124,6 +143,9 @@ static int change(menu_state *m, int dir) {
+@@ -124,6 +145,9 @@ static int change(menu_state *m, int dir) {
      case MENU_FPS_COUNTER: m->show_fps = !m->show_fps;      return MFX_SHOW_FPS;
      case MENU_LOAD_MODELS: m->load_models = !m->load_models; return MFX_LOAD_MODELS;
      case MENU_RENDERER:    m->renderer = (m->renderer + 1) % REN_MENU_CHOICES; return MFX_RENDERER;
@@ -2876,7 +3331,7 @@ index 14f45b6..9c7e834 100644
      case MENU_MASTER_VOL: case MENU_MUSIC_VOL: case MENU_SFX_VOL: {
          int *v = &m->vol[m->sel - MENU_MASTER_VOL];
          const int old = *v;
-@@ -139,7 +161,15 @@ static int change(menu_state *m, int dir) {
+@@ -139,7 +163,15 @@ static int change(menu_state *m, int dir) {
      case MENU_RS_ON:       m->rs_on = !m->rs_on; return MFX_RS_ON;
      case MENU_MOUSE_CAM:   m->mouse_cam = !m->mouse_cam; return MFX_MOUSE_CAM;
      case MENU_KEYS_RESET:  return dir == 0 ? MFX_KEYS_RESET : 0;
@@ -2893,15 +3348,16 @@ index 14f45b6..9c7e834 100644
      case MENU_VERTEX_WORK: m->gpu_vertex = !m->gpu_vertex; return MFX_VERTEX;
      case MENU_SCALING:     m->post.scaling = (m->post.scaling + (dir < 0 ? PF_FILTERS - 1 : 1)) % PF_FILTERS; return MFX_POSTFX;
      case MENU_FXAA:        m->post.fxaa = !m->post.fxaa; return MFX_POSTFX;
-@@ -159,6 +189,7 @@ static int change(menu_state *m, int dir) {
+@@ -159,6 +191,8 @@ static int change(menu_state *m, int dir) {
          else m->post.saturation = m->post.saturation >= POSTFX_SAT_MAX ? 0 : m->post.saturation + 1;
          return m->post.saturation != old ? MFX_POSTFX : 0;
      }
 +    case MENU_MULTI_BOOST: m->multi_boost = !m->multi_boost; return MFX_MULTI_BOOST;
++    case MENU_BOOST_ROAD:  m->boost_road = !m->boost_road; return MFX_MULTI_BOOST;
      case MENU_TEST_TICKS:  m->test_ticks = !m->test_ticks; return MFX_TESTS;
      case MENU_TEST_LOGIC:  m->test_logic = !m->test_logic; return MFX_TESTS;
      case MENU_TOUCH_COLOR:
-@@ -185,6 +216,26 @@ static int change(menu_state *m, int dir) {
+@@ -185,6 +219,32 @@ static int change(menu_state *m, int dir) {
          else              m->deadzone = (m->deadzone + 1) % MENU_DZ_STEPS;
          return m->deadzone != old ? MFX_DEADZONE : 0;
      }
@@ -2922,13 +3378,19 @@ index 14f45b6..9c7e834 100644
 +    case MENU_PAL_SWAP:
 +        m->pal_swap = !m->pal_swap;
 +        return MFX_BUBBLE;
++    case MENU_HP_BARS:
++        m->hp_bars = !m->hp_bars;
++        return MFX_BUBBLE;
++    case MENU_R_INSTANT:
++        m->r_instant = !m->r_instant;
++        return MFX_BUBBLE;
 +    case MENU_DARK_MENU:
 +        m->dark_menu = !m->dark_menu;
 +        return MFX_BUBBLE;
      case MENU_RS_SPEED: {
          const int old = m->rs_step;
          if (dir < 0)      { if (m->rs_step > 0) m->rs_step--; }
-@@ -198,26 +249,29 @@ static int change(menu_state *m, int dir) {
+@@ -198,26 +258,29 @@ static int change(menu_state *m, int dir) {
      }
  }
  
@@ -2962,7 +3424,127 @@ index 14f45b6..9c7e834 100644
  }
  
  /* On the page shown, and not left out by this host. */
-@@ -486,19 +540,21 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -371,7 +434,7 @@ static const struct { char c; uint8_t r[7]; } FONT[] = {
+     { 'w', { 0x00,0x00,0x11,0x11,0x15,0x15,0x0A } }, { 'x', { 0x00,0x00,0x11,0x0A,0x04,0x0A,0x11 } },
+     { 'y', { 0x00,0x00,0x11,0x11,0x0F,0x01,0x0E } }, { 'z', { 0x00,0x00,0x1F,0x02,0x04,0x08,0x1F } },
+     { '$', { 0x04,0x0F,0x14,0x0E,0x05,0x1E,0x04 } }, { '&', { 0x0C,0x12,0x14,0x08,0x15,0x12,0x0D } },
+-    { '~', { 0x00,0x00,0x08,0x15,0x02,0x00,0x00 } },
++    { '~', { 0x00,0x00,0x08,0x15,0x02,0x00,0x00 } }, { '\'', { 0x04,0x04,0x08,0x00,0x00,0x00,0x00 } },
+ };
+ 
+ static const uint8_t *glyph(char c) {
+@@ -420,6 +483,7 @@ static void frame(menu_image *img, int x, int y, int w, int h, uint32_t rgb) {
+ #define GREY   0xA0A0A0u
+ #define YELLOW 0xFFD040u
+ #define ORANGE 0xFF9040u
++#define DESC_COLOR 0xA8D8FFu
+ 
+ /* The box: 261 pixels tall with 16 items shown, one row more or less per
+  * item on the page; KEYBOARD (18 rows) leaves out the two frame-rate lines. */
+@@ -433,14 +497,101 @@ static int shown_items(const menu_state *m) {
+ #define ROWS_Y (8 + CELL_H + 8)     /* the first item's row, from the box's top */
+ #define VALUE_X 130                 /* the values' column, from the box's left */
+ #define KEYS_SAVED (2 * CELL_H + 6)  /* the frame-rate lines KEYBOARD does without */
++#define DESC_ROWS  3                 /* the selected item's description, under the items */
++#define DESC_COLS  ((BOX_W - 20) / CELL_W)
++
++/* The description's rows that fit the image (all three, unless the page is tall). */
++static int desc_rows(const menu_state *m, int h) {
++    const int base = 261 + ROW_H * (shown_items(m) - 16) - (m->page == MENU_PAGE_KEYS ? KEYS_SAVED : 0);
++    int rows = DESC_ROWS;
++    while (rows > 0 && base + rows * ROW_H + 6 > h - 4) rows--;
++    return rows;
++}
+ 
+ void menu_box(const menu_state *m, int w, int h, int *x, int *y, int *bw, int *bh) {
+     *bw = BOX_W;
+-    *bh = 261 + ROW_H * (shown_items(m) - 16) - (m->page == MENU_PAGE_KEYS ? KEYS_SAVED : 0);
++    const int rows = desc_rows(m, h);
++    *bh = 261 + ROW_H * (shown_items(m) - 16) - (m->page == MENU_PAGE_KEYS ? KEYS_SAVED : 0) + (rows ? rows * ROW_H + 6 : 0);
+     *x = (w - *bw) / 2;
+     *y = (h - *bh) / 2;
+ }
+ 
++/* What each item does, shown under the list while it is selected. */
++static const char *const DESC[MENU_ITEMS] = {
++    [MENU_GRAPHICS] = "Frame rate, internal resolution, draw distance, fog, textures and the screen filter.",
++    [MENU_MASTER_VOL] = "The volume of everything the game plays.",
++    [MENU_MUSIC_VOL] = "The volume of the music.",
++    [MENU_SFX_VOL] = "The volume of sound effects and voices.",
++    [MENU_ATTENUATION] = "How much quieter the game gets while another program plays sound.",
++    [MENU_FONT] = "The font the game's text is drawn in.",
++    [MENU_CONTROLS] = "The right stick's camera, its speed, Circle and Cross, and the action palette's buttons.",
++    [MENU_GAMEPLAY] = "Camera distance, Multi Mode, Gurhal Boost Road and chat bubbles.",
++    [MENU_TESTS] = "Frame-rate experiments.",
++    [MENU_EXTRACT_MODELS] = "Writes the models loaded now to Data/.",
++    [MENU_LOAD_MODELS] = "Models in Data/ replace the game's as they load.",
++    [MENU_QUIT] = "Ends the game.",
++    [MENU_CLOSE] = "Closes this menu (R3 does too). Settings are kept.",
++    [MENU_RS_ON] = "The right stick turns the camera.",
++    [MENU_RS_SPEED] = "How fast the right stick turns the camera.",
++    [MENU_DEADZONE] = "How far a stick moves before the game sees it. DEFAULT is the game's own.",
++    [MENU_MOUSE_CAM] = "The mouse turns the camera.",
++    [MENU_KEYS] = "The key or mouse button for each PSP control.",
++    [MENU_SWAP_OC] = "SWAPPED: Circle and Cross trade places, so confirm and cancel swap sides.",
++    [MENU_TOUCH_COLOR] = "The colour of the touch controls.",
++    [MENU_TOUCH_ALPHA] = "How solid the touch controls are drawn.",
++    [MENU_TEST_TICKS] = "The game's 1/60 s ticks paced as at 30 FPS.",
++    [MENU_TEST_LOGIC] = "Functions that count frames run on 30 Hz frames only.",
++    [MENU_CAM_DIST] = "How far behind your character the camera follows. 1.0X is the game's own.",
++    [MENU_MULTI_BOOST] = "Solo Multi Mode: enemies get Multi Mode's extra HP (x2-2.5), as with a full party.",
++    [MENU_BOOST_ROAD] = "Multi Mode: two missions a day, in orange at the counter, give EXP x8, Type Points and meseta x4 and a 500% drop rate.",
++    [MENU_BUBBLE] = "The size of the chat bubbles over characters' heads.",
++    [MENU_PAL_SWAP] = "Which pair of triggers moves the action palette left and right. The other pair moves it up and down.",
++    [MENU_FRAME_RATE] = "30 is the game's own speed. 60 is smoother.",
++    [MENU_FPS_COUNTER] = "Frames per second in the top corner.",
++    [MENU_RESOLUTION] = "The window's size, or the whole screen.",
++    [MENU_RENDERER] = "Direct3D 11 or OpenGL, from the next start.",
++    [MENU_ISCALE] = "How many times the PSP's resolution the 3D is drawn at. From the next launch.",
++    [MENU_DRAW_DIST] = "How far away scenery and objects are still drawn.",
++    [MENU_FOG] = "The game's distance fog.",
++    [MENU_ANISO] = "Sharper textures on floors and walls seen at an angle.",
++    [MENU_MIPMAPS] = "Smoother textures in the distance, without shimmer.",
++    [MENU_CUSTOM_TEX] = "Texture packs from switch/psp2i/textures.",
++    [MENU_VERTEX_WORK] = "Where 3D vertices are worked out: the GPU or the CPU.",
++    [MENU_SCALING] = "How the picture is stretched to the screen: sharp pixels or smooth.",
++    [MENU_FXAA] = "Smooths jagged edges.",
++    [MENU_SHARPEN] = "Sharpens the picture.",
++    [MENU_SCANLINES] = "Darker lines between rows, like an old screen.",
++    [MENU_BRIGHTNESS] = "The picture's brightness. 100% is the game's own.",
++    [MENU_SATURATION] = "How strong the colours are. 100% is the game's own.",
++    [MENU_DARK_MENU] = "The title and main menus drawn dark.",
++    [MENU_HP_BARS] = "A small health bar over each enemy near you.",
++    [MENU_R_INSTANT] = "Square, Triangle and Circle use the side R is on when pressed, even mid-combo. Off: the game waits for a combo to end before it changes side.",
++    [MENU_KEYS_RESET] = "Every key back to the default.",
++};
++
++/* Text in rows of up to `cols` characters, broken at spaces; the rows drawn, at most `rows`. */
++static int wrap_text(menu_image *img, int x, int y, const char *s, int cols, int rows, uint32_t rgb) {
++    int n = 0;
++    while (*s && n < rows) {
++        while (*s == ' ') s++;
++        int len = (int)strlen(s), cut = len;
++        if (len > cols) {
++            cut = cols;
++            while (cut > 0 && s[cut] != ' ') cut--;
++            if (cut == 0) cut = cols;
++        }
++        char line[64];
++        if (cut > (int)sizeof line - 1) cut = (int)sizeof line - 1;
++        memcpy(line, s, (size_t)cut);
++        line[cut] = '\0';
++        menu_text(img, x, y, line, rgb);
++        y += ROW_H;
++        s += cut;
++        n++;
++    }
++    return n;
++}
++
+ /* Items a tap activates (no step down / up). */
+ static int is_editor(int item) {
+     return item == MENU_KEYS_RESET || is_binding(item);
+@@ -486,19 +637,21 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
      menu_text(img, x0 + 10, y, m->page == MENU_PAGE_CONTROLS ? "SETTINGS > CONTROLS"
                               : m->page == MENU_PAGE_KEYS ? "SETTINGS > CONTROLS > KEYBOARD/MOUSE"
                               : m->page == MENU_PAGE_TESTS ? "SETTINGS > TESTS (60 / 120 FPS)"
@@ -2980,14 +3562,14 @@ index 14f45b6..9c7e834 100644
          [MENU_MOUSE_CAM] = "MOUSE CAMERA", [MENU_KEYS] = "KEYBOARD/MOUSE", [MENU_SWAP_OC] = "CIRCLE/CROSS",
          [MENU_TOUCH_COLOR] = "TOUCH COLOR", [MENU_TOUCH_ALPHA] = "TOUCH OPACITY", [MENU_CONTROLS_BACK] = "BACK",
          [MENU_TEST_TICKS] = "TICK PACING", [MENU_TEST_LOGIC] = "30 HZ LOGIC", [MENU_TESTS_BACK] = "BACK",
-+        [MENU_MULTI_BOOST] = "MULTI ENEMY BOOST", [MENU_BUBBLE] = "CHAT BUBBLE SIZE", [MENU_PAL_SWAP] = "PALETTE SIDEWAYS", [MENU_DARK_MENU] = "DARK TITLE MENU", [MENU_GAMEPLAY_BACK] = "BACK",
++        [MENU_MULTI_BOOST] = "MULTI ENEMY BOOST", [MENU_BOOST_ROAD] = "GURHAL BOOST ROAD", [MENU_HP_BARS] = "ENEMY HEALTH BARS", [MENU_BUBBLE] = "CHAT BUBBLE SIZE", [MENU_PAL_SWAP] = "PALETTE BUTTONS", [MENU_R_INSTANT] = "INSTANT R PALETTE", [MENU_DARK_MENU] = "DARK TITLE MENU", [MENU_GAMEPLAY_BACK] = "BACK",
          [MENU_FRAME_RATE] = "FRAME RATE", [MENU_FPS_COUNTER] = "FPS COUNTER", [MENU_RESOLUTION] = "RESOLUTION",
 -        [MENU_RENDERER] = "RENDERER", [MENU_DRAW_DIST] = "DRAW DISTANCE", [MENU_VERTEX_WORK] = "VERTEX WORK", [MENU_SCALING] = "SCALING",
 +        [MENU_RENDERER] = "RENDERER", [MENU_ISCALE] = "INTERNAL RES", [MENU_DRAW_DIST] = "DRAW DISTANCE", [MENU_FOG] = "FOG", [MENU_ANISO] = "ANISOTROPIC", [MENU_MIPMAPS] = "MIPMAPS", [MENU_CUSTOM_TEX] = "CUSTOM TEXTURES", [MENU_VERTEX_WORK] = "VERTEX WORK", [MENU_SCALING] = "SCALING",
          [MENU_FXAA] = "ANTI-ALIASING", [MENU_SHARPEN] = "SHARPEN", [MENU_SCANLINES] = "SCANLINES",
          [MENU_BRIGHTNESS] = "BRIGHTNESS", [MENU_SATURATION] = "SATURATION", [MENU_GRAPHICS_BACK] = "BACK",
          [MENU_KEY_FIRST + KB_UP] = "UP", [MENU_KEY_FIRST + KB_DOWN] = "DOWN", [MENU_KEY_FIRST + KB_LEFT] = "LEFT",
-@@ -517,8 +573,12 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -517,8 +670,12 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
      snprintf(ren, sizeof ren, "< %s >%s", m->renderer == REN_GL ? "OPENGL" : "D3D11", m->renderer != m->renderer_now ? " RESTART" : "");
      char res[24];
      snprintf(res, sizeof res, "< %s >", menu_res_name(m->res));
@@ -3001,7 +3583,7 @@ index 14f45b6..9c7e834 100644
      char font[32];
      if (m->font_n > 1) snprintf(font, sizeof font, "< %.18s >", m->font_name);
      else snprintf(font, sizeof font, "%.24s", m->font_name[0] ? m->font_name : "NONE");
-@@ -541,7 +601,11 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -541,7 +698,11 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
          menu_text(img, x0 + 22, y, NAMES[i], col);
          const char *v = i == MENU_FRAME_RATE ? (m->fps == 120 ? "< 120 FPS >" : m->fps == 60 ? "< 60 FPS >" : "< 30 FPS >")
                        : i == MENU_FPS_COUNTER ? (m->show_fps ? "< ON >" : "< OFF >")
@@ -3014,13 +3596,16 @@ index 14f45b6..9c7e834 100644
                        : i == MENU_VERTEX_WORK ? (m->gpu_vertex ? "< GPU >" : "< CPU >")
                        : i == MENU_EXTRACT_MODELS ? m->model_note
                        : i == MENU_LOAD_MODELS ? (m->load_models ? "< ON >" : "< OFF >")
-@@ -549,13 +613,16 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+@@ -549,13 +710,19 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
                        : i == MENU_SHARPEN ? sharpen : i == MENU_SCANLINES ? scanlines
                        : i == MENU_BRIGHTNESS ? bright : i == MENU_SATURATION ? satur
                        : i == MENU_GRAPHICS ? ">"
 +                      : i == MENU_MULTI_BOOST ? (m->multi_boost ? "< ON >" : "< OFF >")
-+                      : i == MENU_PAL_SWAP ? (m->pal_swap ? "< ZL / ZR >" : "< L / R >")
++                      : i == MENU_BOOST_ROAD ? (m->boost_road ? "< ON >" : "< OFF >")
++                      : i == MENU_PAL_SWAP ? (m->pal_swap ? "< ZL/ZR SIDEWAYS >" : "< L/R SIDEWAYS >")
 +                      : i == MENU_DARK_MENU ? (m->dark_menu ? "< ON >" : "< OFF >")
++                      : i == MENU_HP_BARS ? (m->hp_bars ? "< ON >" : "< OFF >")
++                      : i == MENU_R_INSTANT ? (m->r_instant ? "< ON >" : "< OFF >")
                        : i == MENU_TEST_TICKS ? (m->test_ticks ? "< ON >" : "< OFF >")
                        : i == MENU_TEST_LOGIC ? (m->test_logic ? "< ON >" : "< OFF >")
 -                      : i == MENU_RS_ON ? (m->rs_on ? "< ON >" : "< OFF >") : i == MENU_CONTROLS || i == MENU_TESTS || i == MENU_KEYS ? ">"
@@ -3034,8 +3619,26 @@ index 14f45b6..9c7e834 100644
                        : i >= MENU_MASTER_VOL && i <= MENU_SFX_VOL ? vol[i - MENU_MASTER_VOL]
                        : i == MENU_ATTENUATION ? att : i == MENU_FONT ? font
                        : i == MENU_SWAP_OC ? (m->swap_oc ? "< SWAPPED >" : "< NORMAL >")
+@@ -564,6 +731,17 @@ void menu_draw(const menu_state *m, menu_image *img, int game_fps, const char *h
+         menu_text(img, x0 + VALUE_X, y, v, col);
+         y += ROW_H;
+     }
++    const int drows = desc_rows(m, img->h);
++    if (drows) {
++        y += 3;
++        for (int i = x0 + 10; i < x0 + bw - 10; i++) put(img, i, y, 0x505050u);
++        y += 3;
++        const char *d = m->key_wait ? NULL : m->sel >= 0 && m->sel < MENU_ITEMS ? DESC[m->sel] : NULL;
++        if (!d && is_back(m->sel)) d = "Back to the page before.";
++        if (!d && is_binding(m->sel)) d = "Press to choose a new key or mouse button for this control.";
++        if (d) wrap_text(img, x0 + 10, y, d, DESC_COLS, drows, DESC_COLOR);
++        y += drows * ROW_H;
++    }
+     y += 4;
+     if (m->page == MENU_PAGE_KEYS) {
+         menu_text(img, x0 + 10, y, m->key_wait ? "PRESS A KEY OR MOUSE BUTTON   ESC: CANCEL"
 diff --git a/port/host/menu.h b/port/host/menu.h
-index 6dc5c07..266fe96 100644
+index 6dc5c078ca3ff131864e42b25adc1b9ef5d3ff05..b79d1bc93ac2ee5fa01be7f9534110fa21c7ba06 100644
 --- a/port/host/menu.h
 +++ b/port/host/menu.h
 @@ -27,14 +27,15 @@ enum {
@@ -3043,12 +3646,13 @@ index 6dc5c07..266fe96 100644
   * main page), then KEYBOARD (opened from CONTROLS, and back to it). */
  enum { MENU_GRAPHICS,
 -       MENU_MASTER_VOL, MENU_MUSIC_VOL, MENU_SFX_VOL, MENU_ATTENUATION, MENU_FONT, MENU_CONTROLS, MENU_TESTS, MENU_EXTRACT_MODELS, MENU_LOAD_MODELS, MENU_QUIT, MENU_CLOSE,
+-       MENU_RS_ON, MENU_RS_SPEED, MENU_DEADZONE, MENU_MOUSE_CAM, MENU_KEYS, MENU_SWAP_OC, MENU_TOUCH_COLOR, MENU_TOUCH_ALPHA, MENU_CONTROLS_BACK,
 +       MENU_MASTER_VOL, MENU_MUSIC_VOL, MENU_SFX_VOL, MENU_ATTENUATION, MENU_FONT, MENU_CONTROLS, MENU_GAMEPLAY, MENU_TESTS, MENU_EXTRACT_MODELS, MENU_LOAD_MODELS, MENU_QUIT, MENU_CLOSE,
-        MENU_RS_ON, MENU_RS_SPEED, MENU_DEADZONE, MENU_MOUSE_CAM, MENU_KEYS, MENU_SWAP_OC, MENU_TOUCH_COLOR, MENU_TOUCH_ALPHA, MENU_CONTROLS_BACK,
++       MENU_RS_ON, MENU_RS_SPEED, MENU_DEADZONE, MENU_MOUSE_CAM, MENU_KEYS, MENU_SWAP_OC, MENU_PAL_SWAP, MENU_R_INSTANT, MENU_TOUCH_COLOR, MENU_TOUCH_ALPHA, MENU_CONTROLS_BACK,
         MENU_TEST_TICKS, MENU_TEST_LOGIC, MENU_TESTS_BACK,
 -       MENU_FRAME_RATE, MENU_FPS_COUNTER, MENU_RESOLUTION, MENU_RENDERER, MENU_DRAW_DIST, MENU_VERTEX_WORK,
 -       MENU_SCALING, MENU_FXAA, MENU_SHARPEN, MENU_SCANLINES, MENU_BRIGHTNESS, MENU_SATURATION, MENU_GRAPHICS_BACK,
-+       MENU_CAM_DIST, MENU_MULTI_BOOST, MENU_BUBBLE, MENU_PAL_SWAP, MENU_GAMEPLAY_BACK,
++       MENU_CAM_DIST, MENU_MULTI_BOOST, MENU_BOOST_ROAD, MENU_HP_BARS, MENU_BUBBLE, MENU_GAMEPLAY_BACK,
 +       MENU_FRAME_RATE, MENU_FPS_COUNTER, MENU_RESOLUTION, MENU_RENDERER, MENU_ISCALE, MENU_DRAW_DIST, MENU_FOG, MENU_ANISO, MENU_MIPMAPS, MENU_CUSTOM_TEX, MENU_VERTEX_WORK,
 +       MENU_SCALING, MENU_FXAA, MENU_SHARPEN, MENU_SCANLINES, MENU_BRIGHTNESS, MENU_SATURATION, MENU_DARK_MENU, MENU_GRAPHICS_BACK,
         MENU_KEY_FIRST, MENU_KEYS_RESET = MENU_KEY_FIRST + 16, MENU_KEYS_BACK,
@@ -3088,7 +3692,7 @@ index 6dc5c07..266fe96 100644
 +    MFX_MIPMAPS     = 1 << 5,   /* mipmaps changed (gl_ge_set_mipmaps) */
 +    MFX_RES_CHANGED = 1 << 6,
 +    MFX_CUSTOM_TEX  = 1 << 7,   /* custom_tex changed: texture packs used, or not (gl_ge_set_custom_textures) */   /* res changed: resize the window / go fullscreen */
-+    MFX_MULTI_BOOST = 1 << 8,   /* multi_boost changed: Multi Mode's enemy HP boost in solo Multi Mode (multimode_set_boost) */
++    MFX_MULTI_BOOST = 1 << 8,   /* multi_boost or boost_road changed (multimode_set_boost, multimode_set_road) */
      MFX_RENDERER    = 1 << 9,   /* renderer changed: save it (used from the next start) */
 -    MFX_AUDIO       = 1 << 10,  /* a volume or the attenuation changed: apply and save */
 +    MFX_AUDIO       = 1 << 10,
@@ -3104,17 +3708,20 @@ index 6dc5c07..266fe96 100644
 +    MFX_KEYS_RESET  = 1 << 26,
 +    MFX_FOG         = 1 << 28,  /* fog changed: the game's fog drawn, or not */
 +    MFX_ANISO       = 1 << 29,  /* aniso changed: anisotropic texture filtering (menu_aniso_level) */
-+    MFX_BUBBLE      = 1 << 30,  /* bubble, pal_swap or dark_menu changed: menu_bubble_pct() (bubble_set_scale), the palette's triggers */
++    MFX_BUBBLE      = 1 << 30,  /* bubble, pal_swap, r_instant or dark_menu changed: menu_bubble_pct() (bubble_set_scale), the palette's triggers */
 +    MFX_ISCALE      = 1 << 27,  /* iscale changed: save it (the internal resolution, from the next start) */  /* KEYBOARD > DEFAULT KEYS: the caller restores the bindings and key_name */
  };
  
  typedef struct {
-@@ -114,12 +129,22 @@ typedef struct {
+@@ -114,12 +129,25 @@ typedef struct {
      int      fps;          /* 30, 60 or 120 */
      int      show_fps;     /* the FPS counter */
      int      rs_step;      /* right-stick sensitivity, 0..MENU_RS_STEPS-1 (1.00x + 0.25x each) */
 +    int      multi_boost;  /* GAMEPLAY > MULTI MODE HP BOOST: Multi Mode's x2-2.5 enemy HP in solo Multi Mode */
++    int      boost_road;   /* GAMEPLAY > GURHAL BOOST ROAD: two missions a day with better rewards (MFX_MULTI_BOOST) */
 +    int      dark_menu;    /* DARK TITLE MENU: the title and main menus drawn dark (gl_ge_set_dark_menu) */
++    int      hp_bars;      /* ENEMY HEALTH BARS: a small bar over each enemy near the player (host/hpbars.c) */
++    int      r_instant;    /* INSTANT R PALETTE: the R page follows R at once, even mid-combo (host/rpage.c) */
 +    int      pal_swap;     /* PALETTE TRIGGERS: 0 L / R sideways and ZL / ZR up and down, 1 the other way round */
 +    int      bubble;       /* CHAT BUBBLE SIZE: 0..MENU_BUB_STEPS-1 (50% + 10% each; MENU_BUB_DEFAULT = 100%) */
 +    int      cam_dist;     /* CAMERA DISTANCE: 0..MENU_CD_STEPS-1 (0.80x + 0.10x each; MENU_CD_DEFAULT = 1.00x) */
@@ -3133,7 +3740,7 @@ index 6dc5c07..266fe96 100644
      int      gpu_vertex;   /* VERTEX WORK: 3D vertices transformed and lit on the GPU (1) or the CPU */
      postfx   post;         /* GRAPHICS: scaling, FXAA, sharpen, scanlines, brightness, saturation */
      int      test_ticks;   /* TESTS > TICK PACING: the game's 1/60 s ticks paced as at 30 at 60 too (always above 60) */
-@@ -127,6 +152,8 @@ typedef struct {
+@@ -127,6 +155,8 @@ typedef struct {
      int      res;          /* RES_*: output resolution */
      int      renderer;     /* REN_D3D11 / REN_GL: the saved choice */
      int      renderer_now; /* REN_*: the renderer running now (set by the caller) */
@@ -3142,7 +3749,7 @@ index 6dc5c07..266fe96 100644
      int      vol[VOL_N];   /* 0..VOL_STEPS, tenths */
      int      att;          /* ATT_* */
      int      font;         /* the game's text font, 0..font_n-1; the caller's list (system, PSP, fonts/) */
-@@ -145,10 +172,15 @@ typedef struct {
+@@ -145,10 +175,15 @@ typedef struct {
  } menu_state;
  
  void menu_init(menu_state *m, int fps, int show_fps);
@@ -3160,10 +3767,10 @@ index 6dc5c07..266fe96 100644
  void  menu_set_rs_speed(menu_state *m, float speed);
 diff --git a/port/host/multimode.c b/port/host/multimode.c
 new file mode 100644
-index 0000000..66adac4
+index 0000000000000000000000000000000000000000..9941c2e2c5a91fcdaead30599334f7a54a95ba93
 --- /dev/null
 +++ b/port/host/multimode.c
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,542 @@
 +/* Multi Mode on your own: Internet-Multi Mode missions.
 + *
 + * With multi_mode=solo the game runs Multi Mode with no other players (the
@@ -3190,13 +3797,18 @@ index 0000000..66adac4
 + * multi_enemy_boost=on the scaling is skipped there. */
 +
 +#include "multimode.h"
++#include "hpbars.h"
 +
 +#include <psprecomp/cpu.h>
 +#include <psprecomp/dispatch.h>
 +#include <psprecomp/mem.h>
 +
++#include <psprecomp/hle.h>
++
++#include <stdint.h>
 +#include <stdio.h>
 +#include <string.h>
++#include <time.h>
 +
 +#define FN_SYS_IS_INFRA    0x08957690u
 +#define FN_INFRA_IS_INFRA  0x08957704u
@@ -3207,11 +3819,13 @@ index 0000000..66adac4
 +#define MODE_ADHOC         1u
 +#define FN_ENEMY_MULTI     0x088277A8u
 +#define MULTI_WORD         0x08ED8FE8u
++#define SESSION_PTR        0x08ED5A28u   /* -> session; +0x80 = the quest being played (Gurhal Boost Road) */
 +
 +static int g_on, g_boost;
 +static unsigned g_skipped;
 +static unsigned g_answered;
 +
++static int in_multi(void) { return psp_read32(MULTI_WORD) == 1; }
 +static int solo_multi(void) { return g_on && psp_read32(NET_MODE) == MODE_ADHOC; }
 +
 +static void push(uint32_t v) {
@@ -3238,15 +3852,450 @@ index 0000000..66adac4
 +    push(1);
 +}
 +
++#define FN_ENEMY_SET_HP 0x08827690u   /* (stats a0, 0, f12 = factor): HP = HP x factor */
++#define FN_STATS_SET    0x08867320u   /* (stats a0, stat a1 (0 = HP), value a2) */
++
++static int road_setup(void);
++static uint32_t g_setup_for;     /* the mission whose foes were boosted as it loaded */
++static uint32_t g_setup_told;
++
 +static void hook_enemy_multi(void (*original)(void)) {
-+    if (g_on && !g_boost && psp_read32(MULTI_WORD) == 1) {
++    hpbars_enemy_param();   /* the next status set is this enemy's (ENEMY HEALTH BARS) */
++    const uint32_t stats = psp_cpu.r[4], reward = psp_cpu.r[5];
++    const int road = road_setup();
++    if (g_on && !g_boost && psp_read32(MULTI_WORD) == 1 && !road) {
 +        if (g_skipped++ == 0) fprintf(stderr, "multi mode: enemies keep single-play stats (no Multi Mode HP x2.5 boost)\n");
-+        return;
++    } else {
++        original();   /* Multi Mode's stats; always on a Boost Road mission, as online */
++    }
++    (void)reward;
++    if (road) {    /* Gurhal Boost Road: Multi Mode's foes at 60% HP */
++        psp_cpu.r[4] = stats;
++        psp_cpu.r[5] = 0;
++        psp_cpu.f[12] = 0.6f;
++        psp_dispatch(FN_ENEMY_SET_HP);
++        if (g_setup_told != g_setup_for) {
++            g_setup_told = g_setup_for;
++            fprintf(stderr, "boost road: foes of mission %06X set up with Multi Mode's HP x0.6\n", g_setup_for);
++        }
++    }
++}
++
++void multimode_set_boost(int on) { g_boost = on != 0; }
++
++/* ---- Gurhal Boost Road ----------------------------------------------------
++ *
++ * SEGA ran "Gurhal Boost Road" on its servers: a few missions at a time,
++ * shown in orange at the counter, gave more EXP, Type Points and drops. Here
++ * two missions are chosen each day (from the date), on two different planets
++ * of the four (Parum, Neudaiz, Moatoob, Clad 6), in Multi Mode only, with
++ * GAMEPLAY > GURHAL BOOST ROAD on:
++ *
++ *   foes        Multi Mode's HP      0x088277A8 (EnemyParam): Multi Mode's
++ *               (x2.5), x0.6         stats even with MULTI ENEMY BOOST off, as
++ *                                    online; then 0x08827690 scales HP by 0.6
++ *   EXP x8                           0x0882F86C (character a0, EXP a1): every
++ *                                    EXP gain (character +240, capped by level)
++ *   clear meseta x4                  0x0882F550 (add meseta) inside 0x088090F4
++ *                                    (the results screen shows the base amount)
++ *   Type Points x4                   0x0880B36C: the reward record's points for
++ *                                    the rank (an Open Mission's clear)
++ *   Drop Rate 500%                   0x08ABD6B4 (a foe) and 0x08ABDBD4 (a box):
++ *                                    a roll that gives nothing is rolled again,
++ *                                    up to five rolls
++ *   dropped meseta x4                the same rolls' meseta amount
++ *
++ * The quest being played: the word at 0x08ED5A28 points to the session, +0x80
++ * the quest ID (0x7FFFFFFF in the lobby). A mission is five consecutive IDs,
++ * one per difficulty, so a mission is its first ID. A mission's foes are all
++ * set up while it loads, before the session has its ID; then the mission is
++ * the one last highlighted at the counter (whose description the counter
++ * asked for), checked against the session's ID once it is there.
++ *
++ * The counter's list: the game's current data file (the word at 0x08FE4C94) is
++ * an NXR block -- "NXR\0", the quest IDs, 32-byte entries (first ID index and
++ * count, name and description string numbers) and a table of pointers to
++ * UTF-16 strings. A chosen mission's two pointers are turned to copies in
++ * memory of our own: the name in the game's orange ([F703][00FF][7524] ...
++ * [F811], as its own notices use) and the description with two orange lines. */
++
++#define FN_ADD_EXP        0x0882F86Cu   /* (character a0, EXP a1, a2): EXP +240, then level-ups */
++#define FN_ADD_MESETA     0x0882F550u   /* (character a0, meseta a1, cap a2) */
++#define FN_RESULTS        0x088090F4u   /* (quest manager a0, ...): a mission's clear rewards */
++#define FN_TP_FROM_RECORD 0x0880B36Cu   /* (record a0, rank a1) -> Type Points for a mission clear */
++
++static const uint32_t OPEN_MISSIONS[] = {   /* the first quest ID of each Open Mission */
++    0x40590C, 0x405970, 0x4058A8, 0x406078, 0x404142, 0x4050E2, 0x403E7C, 0x40419C,   /* Parum */
++    0x40452A, 0x403EE0, 0x404912, 0x4060DC, 0x405146, 0x404CFA, 0x40420A, 0x404976,
++    0x4068AC,   /* Neudaiz */ 0x406848, 0x407022, 0x407C34, 0x4065F0, 0x40658C, 0x4077E8, 0x407BD0,
++    0x406C9E, 0x407856, 0x406C30, 0x407FB8, 0x40801C, 0x40707C, 0x407400, 0x406654,
++    0x40A72C,   /* Moatoob */ 0x40A6C8, 0x408C42, 0x408F58, 0x40AAB0, 0x408BD4, 0x408FBC, 0x409B10,
++    0x4093A4, 0x40AEA2, 0x409728, 0x409F02, 0x40978C, 0x40AF06, 0x409412,
++    0x40270C,   /* Clad 6 */ 0x402644, 0x402770, 0x4027D4, 0x4025E0, 0x401E10, 0x4054CA, 0x4016AE,
++    0x401A28, 0x402202, 0x40225C, 0x409F66, 0x408788,
++};
++#define N_OPEN (sizeof OPEN_MISSIONS / sizeof OPEN_MISSIONS[0])
++
++static int g_road = 1;            /* GAMEPLAY > GURHAL BOOST ROAD */
++static long g_day = -1;
++#define N_PICKS 2         /* two missions a day, on two different planets */
++static uint32_t g_pick[N_PICKS];
++static uint32_t g_noted_quest;
++static uint32_t g_pending;       /* the mission last highlighted at the counter */
++static uint32_t g_strbuf;         /* PSP memory for the orange strings */
++
++static uint64_t mix64(uint64_t x) {
++    x += 0x9E3779B97F4A7C15ull;
++    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
++    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
++    return x ^ (x >> 31);
++}
++
++static void road_today(void) {
++    const time_t now = time(NULL);
++    struct tm tm;
++    if (!localtime_r(&now, &tm)) return;
++    const long day = (long)(tm.tm_year + 1900) * 372 + tm.tm_mon * 31 + tm.tm_mday;
++    if (day == g_day) return;
++    g_day = day;
++    static const unsigned first[4] = { 0, 16, 32, 47 }, count[4] = { 16, 16, 15, 13 };
++    static const char *const planet[4] = { "Parum", "Neudaiz", "Moatoob", "Clad 6" };
++    static const unsigned pair[6][2] = { {0, 1}, {0, 2}, {0, 3}, {1, 2}, {1, 3}, {2, 3} };
++    const uint64_t h = mix64((uint64_t)day ^ 0x47425221ull), h2 = mix64(h);
++    const unsigned *pl = pair[h % 6];
++    g_pick[0] = OPEN_MISSIONS[first[pl[0]] + (unsigned)((h2 & 0xFFFFF) % count[pl[0]])];
++    g_pick[1] = OPEN_MISSIONS[first[pl[1]] + (unsigned)(((h2 >> 20) & 0xFFFFF) % count[pl[1]])];
++    fprintf(stderr, "boost road: %04d-%02d-%02d: missions %06X (%s), %06X (%s)\n",
++            tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, g_pick[0], planet[pl[0]], g_pick[1], planet[pl[1]]);
++}
++
++static int road_mission(uint32_t first_id) {
++    road_today();
++    for (int k = 0; k < N_PICKS; k++) if (first_id == g_pick[k]) return 1;
++    return 0;
++}
++
++static int road_mode(void) { return g_road && (in_multi() || psp_read32(NET_MODE) == MODE_ADHOC); }
++
++static uint32_t current_quest(void) {
++    const uint32_t s = psp_read32(SESSION_PTR);
++    if (s < 0x08800000u || s >= 0x0A000000u) return 0;
++    return psp_read32(s + 0x80);
++}
++
++static int road_active(void) {
++    if (!road_mode()) return 0;
++    const uint32_t q = current_quest();
++    if ((q & 0xFFF00000u) != 0x00400000u) return 0;
++    road_today();
++    for (int k = 0; k < N_PICKS; k++)
++        if (q >= g_pick[k] && q < g_pick[k] + 5) return 1;
++    return 0;
++}
++
++/* While a mission loads its foes the session has no quest yet: the mission
++ * last highlighted at the counter. */
++static int road_setup(void) {
++    if (!road_mode()) return 0;
++    uint32_t q = current_quest();
++    if ((q & 0xFFF00000u) != 0x00400000u) q = g_pending;
++    road_today();
++    for (int k = 0; k < N_PICKS; k++)
++        if (q >= g_pick[k] && q < g_pick[k] + 5) { g_setup_for = g_pick[k]; return 1; }
++    return 0;
++}
++
++static void road_note(const char *what) {
++    const uint32_t q = current_quest();
++    if (q == g_noted_quest) return;
++    g_noted_quest = q;
++    fprintf(stderr, "boost road: quest %06X is on the road: %s\n", q, what);
++}
++
++#define ROAD_EXP_MUL    8u   /* Exp. Rate 800% */
++#define ROAD_TP_MUL     4u   /* Type Pts. 400% */
++#define ROAD_DROP_ROLLS 5    /* Drop Rate 500%: a foe or box rolls for a drop up to five times */
++#define ROAD_MESETA_MUL 4u   /* the clear reward and meseta dropped by foes and boxes */
++
++static uint32_t times_capped(uint32_t v, uint32_t mul) {
++    const uint64_t r = (uint64_t)v * mul;
++    return r > 0x3FFFFFFFu ? 0x3FFFFFFFu : (uint32_t)r;
++}
++
++static void hook_tp_record(void (*original)(void)) {
++    original();
++    if (!road_active()) return;
++    const uint32_t tp = psp_cpu.r[2];
++    if (tp >= 0x40000000u) return;
++    psp_cpu.r[2] = times_capped(tp, ROAD_TP_MUL);
++    fprintf(stderr, "boost road: Type Points %u -> %u\n", tp, psp_cpu.r[2]);
++}
++
++static int g_in_results;
++
++static void hook_results(void (*original)(void)) {
++    g_in_results = 1;
++    original();
++    g_in_results = 0;
++}
++
++/* Meseta x4 on the road: the clear reward and meseta picked up in the
++ * mission (from foes and boxes). Only gains, only while on a road mission.
++ * The clear reward here; meseta that drops is raised where it drops, below. */
++static void hook_add_meseta(void (*original)(void)) {
++    const uint32_t m = psp_cpu.r[5];
++    if ((int32_t)m > 0 && m < 0x40000000u && road_active()) {
++        if (g_in_results) {
++            psp_cpu.r[5] = times_capped(m, ROAD_MESETA_MUL);
++            fprintf(stderr, "boost road: clear meseta %u -> %u\n", m, psp_cpu.r[5]);
++        } else {   /* test log: meseta picked up */
++            static unsigned n;
++            if (n++ < 30) fprintf(stderr, "boost road: picked up %u meseta\n", m);
++        }
 +    }
 +    original();
 +}
 +
-+void multimode_set_boost(int on) { g_boost = on != 0; }
++static void hook_add_exp(void (*original)(void)) {
++    const uint32_t exp = psp_cpu.r[5];
++    if ((int32_t)exp > 0 && exp < 0x40000000u && road_active()) {
++        psp_cpu.r[5] = times_capped(exp, ROAD_EXP_MUL);
++        static unsigned n;
++        if (n++ < 8) fprintf(stderr, "boost road: EXP %u -> %u\n", exp, psp_cpu.r[5]);
++    }
++    original();
++}
++
++/* A foe's drop (0x08ABD6B4) and a box's (0x08ABDBD4): (drop tables a0, out a1,
++ * the foe or box a2, ...) -> v0: 0 nothing, else the count (out+4 is 18 when
++ * the drop is meseta, and v0 its amount). Each roll checks the rare items, then
++ * the item / meseta / nothing chances from the drop table. Drop Rate 500% on
++ * the road: a roll that gives nothing is rolled again, up to five rolls in
++ * all; and meseta that drops is raised by ROAD MESETA. */
++static int g_drop_src;   /* 1 a foe's drop, 2 a box's -- for the test log */
++static void drop_roll(void (*original)(void), int src) {
++    uint32_t args[4];
++    memcpy(args, &psp_cpu.r[4], sizeof args);
++    const uint32_t out = psp_cpu.r[5];
++    const int road = road_active();
++    const int rolls = road ? ROAD_DROP_ROLLS : 1;
++    int roll = 0;
++    for (;;) {
++        g_drop_src = src;
++        original();
++        g_drop_src = 0;
++        if (psp_cpu.r[2] != 0 || ++roll >= rolls) break;
++        memcpy(&psp_cpu.r[4], args, sizeof args);   /* roll again */
++    }
++    if (!road) return;
++    const uint32_t amount = psp_cpu.r[2];
++    const int meseta = amount > 1 && amount < 0x10000u && psp_read8(out + 4) == 18;
++    {   /* test log */
++        static unsigned n;
++        if (n++ < 60) {
++            if (!amount) fprintf(stderr, "boost road: %s drop: nothing in %d rolls\n", src == 1 ? "foe" : "box", rolls);
++            else fprintf(stderr, "boost road: %s drop: %s on roll %d of %d\n", src == 1 ? "foe" : "box", meseta ? "meseta" : "an item", roll + 1, rolls);
++        }
++    }
++    if (meseta) {
++        uint32_t more = amount * ROAD_MESETA_MUL;
++        if (more > 65535) more = 65535;
++        psp_cpu.r[2] = more;
++        static unsigned n;
++        if (n++ < 40) fprintf(stderr, "boost road: %s dropped meseta %u -> %u\n", src == 1 ? "foe" : "box", amount, more);
++    }
++}
++static void hook_drop_foe(void (*original)(void)) { drop_roll(original, 1); }
++static void hook_drop_box(void (*original)(void)) { drop_roll(original, 2); }
++
++
++/* ---- the counter's list ----
++ *
++ * The counter's list object (text list) hands out each mission's strings:
++ * 0x08939114 (list a0, row a1) the name and 0x089391D8 (list a0, row a1) the
++ * description, both from the list's string table; 0x08939880 (list, row) is
++ * the row's entry (first ID index at +0), list +52 the list header (+12 the
++ * quest IDs) and list +44 0x7FFFFFFF for lists of another kind. The rows copy
++ * the names as soon as the list is built, so a boosted mission's strings are
++ * swapped as they are handed out: copies in memory of our own, the name in the
++ * game's orange ([F703][00FF][7524] ... [F811], as its own notices use) and
++ * the description with four orange lines in place of its blank line. */
++
++#define FN_LIST_NAME   0x08939114u
++#define FN_LIST_DESC   0x089391D8u
++#define FN_LIST_ENTRY  0x08939880u
++#define STRBUF_SIZE    0x2000u
++
++static uint32_t g_strbuf, g_strbuf_used;
++static struct { uint32_t orig, copy; } g_copies[8];
++static unsigned g_ncopies;
++
++static unsigned ustr_read(uint32_t a, uint16_t *out, unsigned max) {
++    unsigned n = 0;
++    while (n < max) {
++        const uint16_t c = (uint16_t)psp_read16(a + n * 2);
++        if (!c) break;
++        out[n++] = c;
++    }
++    return n;
++}
++
++static unsigned ustr_ascii(uint16_t *out, const char *s) {
++    unsigned n = 0;
++    for (; *s; s++) out[n++] = (uint8_t)*s;
++    return n;
++}
++
++static void ascii_of(char *dst, size_t cap, const uint16_t *s, unsigned n) {
++    size_t k = 0;
++    for (unsigned i = 0; i < n && k + 1 < cap; i++) if (s[i] >= 0x20 && s[i] < 0x7F) dst[k++] = (char)s[i];
++    dst[k] = 0;
++}
++
++#define ORANGE_ON(buf, n)  ((buf)[(n)++] = 0xF703, (buf)[(n)++] = 0x00FF, (buf)[(n)++] = 0x7524)
++#define ORANGE_OFF(buf, n) ((buf)[(n)++] = 0xF811)
++
++/* The quest ID that starts row `row` of the list, or 0. */
++static uint32_t row_first_id(uint32_t list, int32_t row) {
++    if (psp_read32(list + 44) == 0x7FFFFFFFu) return 0;
++    const uint32_t hdr = psp_read32(list + 52);
++    if (hdr < 0x08800000u || hdr >= 0x0A000000u) return 0;
++    uint32_t saved[32];
++    memcpy(saved, psp_cpu.r, sizeof saved);
++    psp_cpu.r[4] = list;
++    psp_cpu.r[5] = (uint32_t)row;
++    psp_dispatch(FN_LIST_ENTRY);
++    const uint32_t entry = psp_cpu.r[2];
++    memcpy(psp_cpu.r, saved, sizeof saved);
++    if (entry < 0x08800000u || entry >= 0x0A000000u) return 0;
++    return psp_read32(psp_read32(hdr + 12) + (psp_read32(entry) & 0xFFFF) * 4);
++}
++
++/* Our orange copy of the string at `orig` (desc: the description form). */
++static uint32_t orange_copy(uint32_t orig, int desc) {
++    for (unsigned i = 0; i < g_ncopies; i++) if (g_copies[i].orig == orig) return g_copies[i].copy;
++    if (!g_strbuf) {
++        g_strbuf = psp_sysmem_alloc(STRBUF_SIZE, 1);
++        if (!g_strbuf) { fprintf(stderr, "boost road: no memory for the counter's text\n"); return orig; }
++    }
++    uint16_t src[400], buf[520];
++    unsigned n = 0, len = ustr_read(orig, src, desc ? 360 : 120);
++    if (!desc) {
++        ORANGE_ON(buf, n);
++        memcpy(buf + n, src, len * 2); n += len;
++        buf[n++] = ' ';
++        buf[n++] = 0x2605;   /* a star */
++        ORANGE_OFF(buf, n);
++        char ascii[128];
++        ascii_of(ascii, sizeof ascii, src, len);
++        fprintf(stderr, "boost road: \"%s\" in orange at the counter\n", ascii);
++    } else {
++        /* The description: the objective (one or two lines), sometimes a blank
++         * line, then three rating lines; the panel holds eight lines. The road's
++         * lines go between the objective and the ratings: a header and the
++         * three rates where they fit, else the rates with the star on the
++         * first. */
++        unsigned starts[24], ends[24], nl = 0, i = 0;
++        while (i <= len && nl < 24) {
++            const unsigned st = i;
++            while (i < len && src[i] != '\n') i++;
++            if (i > st) { starts[nl] = st; ends[nl] = i; nl++; }   /* blank lines left out */
++            i++;
++        }
++        const unsigned nobj = nl > 3 ? nl - 3 : nl;
++        const int header = nl + 4 <= 8;
++        static const char *const RATES[3] = { "Exp. Rate 800%", "Type Pts. 400%", "Drop Rate 500%" };
++        for (unsigned l = 0; l < nl; l++) {
++            if (l == nobj) {
++                for (int r = -1; r < 3; r++) {
++                    if (r < 0 && !header) continue;
++                    if (n) buf[n++] = '\n';
++                    ORANGE_ON(buf, n);
++                    if (r < 0) { buf[n++] = 0x2605; n += ustr_ascii(buf + n, "Gurhal Boost Road"); }
++                    else { if (r == 0 && !header) buf[n++] = 0x2605; n += ustr_ascii(buf + n, RATES[r]); }
++                    ORANGE_OFF(buf, n);
++                }
++            }
++            if (n) buf[n++] = '\n';
++            for (unsigned k = starts[l]; k < ends[l] && n < 500; k++) buf[n++] = src[k];
++        }
++        if (nobj == nl) {   /* no rating lines: the road's lines last */
++            for (int r = -1; r < 3; r++) {
++                if (r < 0 && !header) continue;
++                buf[n++] = '\n';
++                ORANGE_ON(buf, n);
++                if (r < 0) { buf[n++] = 0x2605; n += ustr_ascii(buf + n, "Gurhal Boost Road"); }
++                else { if (r == 0 && !header) buf[n++] = 0x2605; n += ustr_ascii(buf + n, RATES[r]); }
++                ORANGE_OFF(buf, n);
++            }
++        }
++    }
++    const uint32_t bytes = (n + 1) * 2;
++    if (g_strbuf_used + bytes > STRBUF_SIZE || g_ncopies == 8) { g_strbuf_used = 0; g_ncopies = 0; }   /* the copies of an older list */
++    const uint32_t copy = g_strbuf + g_strbuf_used;
++    for (unsigned i = 0; i < n; i++) psp_write16(copy + i * 2, buf[i]);
++    psp_write16(copy + n * 2, 0);
++    g_strbuf_used += (bytes + 3) & ~3u;
++    g_copies[g_ncopies].orig = orig;
++    g_copies[g_ncopies].copy = copy;
++    g_ncopies++;
++    return copy;
++}
++
++static void list_string(void (*original)(void), int desc) {
++    const uint32_t list = psp_cpu.r[4];
++    const int32_t row = (int32_t)psp_cpu.r[5];
++    original();
++    const uint32_t str = psp_cpu.r[2];
++    if (!str || !road_mode()) return;
++    const uint32_t first = row_first_id(list, row);
++    if (desc && first) g_pending = first;   /* the highlighted mission */
++    if (!desc && first) {   /* test log: the missions of lists that are not the Open Missions we know */
++        int known = 0;
++        for (unsigned i = 0; i < N_OPEN; i++) if (OPEN_MISSIONS[i] == first) known = 1;
++        static uint32_t seen[256];
++        static unsigned nseen;
++        for (unsigned i = 0; i < nseen; i++) if (seen[i] == first) known = 1;
++        if (!known && nseen < 256) {
++            seen[nseen++] = first;
++            uint16_t u[64];
++            char a[80];
++            ascii_of(a, sizeof a, u, ustr_read(str, u, 64));
++            fprintf(stderr, "boost road: list row %d: quest %06X \"%s\"\n", row, first, a);
++        }
++    }
++    if (!road_mission(first)) return;
++    psp_cpu.r[2] = orange_copy(str, desc);
++}
++
++static void hook_list_name(void (*original)(void)) { list_string(original, 0); }
++static void hook_list_desc(void (*original)(void)) { list_string(original, 1); }
++
++void multimode_frame(void) {
++    /* once a mission has its quest ID: was it boosted as it loaded? */
++    static uint32_t last_q;
++    if (!g_road) return;
++    const uint32_t q = current_quest();
++    if (q == last_q) return;
++    last_q = q;
++    if ((q & 0xFFF00000u) != 0x00400000u) { g_setup_for = g_setup_told = 0; return; }
++    road_today();
++    uint32_t on = 0;
++    for (int k = 0; k < N_PICKS; k++) if (q >= g_pick[k] && q < g_pick[k] + 5) on = g_pick[k];
++    if (on && road_mode()) {
++        char what[160];
++        snprintf(what, sizeof what, "%sEXP x%u, Type Points x%u, up to %d drop rolls, meseta x%u%s", g_setup_for == on ? "foes at Multi Mode HP x0.6, " : "",
++                 ROAD_EXP_MUL, ROAD_TP_MUL, ROAD_DROP_ROLLS, ROAD_MESETA_MUL, g_setup_for == on ? "" : " (its foes were set up without the road's HP)");
++        road_note(what);
++    }
++    else if (g_setup_for) fprintf(stderr, "boost road: quest %06X is not on the road, but its foes were set up with the boost\n", q);
++}
++
++
++void multimode_set_road(int on) {
++    g_road = on != 0;
++    fprintf(stderr, "boost road: %s\n", g_road ? "on" : "off");
++}
 +
 +void multimode_init(int solo, int enemy_boost) {
 +    g_on = solo != 0;
@@ -3254,25 +4303,36 @@ index 0000000..66adac4
 +    psp_hook_set(FN_ENEMY_MULTI, hook_enemy_multi);
 +    psp_hook_set(FN_SYS_IS_INFRA, hook_sys_is_infra);
 +    psp_hook_set(FN_INFRA_IS_INFRA, hook_infra_is_infra);
++    psp_hook_set(FN_TP_FROM_RECORD, hook_tp_record);
++    psp_hook_set(0x08ABD6B4u, hook_drop_foe);
++    psp_hook_set(0x08ABDBD4u, hook_drop_box);
++    psp_hook_set(FN_ADD_EXP, hook_add_exp);
++    psp_hook_set(FN_ADD_MESETA, hook_add_meseta);
++    psp_hook_set(FN_RESULTS, hook_results);
++    psp_hook_set(FN_LIST_NAME, hook_list_name);
++    psp_hook_set(FN_LIST_DESC, hook_list_desc);
++    road_today();
 +}
 diff --git a/port/host/multimode.h b/port/host/multimode.h
 new file mode 100644
-index 0000000..8af1a01
+index 0000000000000000000000000000000000000000..5affe18a5780be9d38457f8cd9914b6b8c53764a
 --- /dev/null
 +++ b/port/host/multimode.h
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,8 @@
 +/* Internet-Multi Mode only missions in solo Multi Mode (host/multimode.c). */
 +#ifndef PSP2I_MULTIMODE_H
 +#define PSP2I_MULTIMODE_H
 +void multimode_init(int solo, int enemy_boost);
 +void multimode_set_boost(int on);   /* Multi Mode's enemy HP boost in solo Multi Mode */
++void multimode_set_road(int on);    /* GAMEPLAY > GURHAL BOOST ROAD */
++void multimode_frame(void);         /* once a frame: the counter's list of Open Missions */
 +#endif
 diff --git a/port/host/palette_nav.c b/port/host/palette_nav.c
 new file mode 100644
-index 0000000..ee2a42c
+index 0000000000000000000000000000000000000000..72100ca91261f7bf1101b0a5e9acd19bd2cb6fbb
 --- /dev/null
 +++ b/port/host/palette_nav.c
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,100 @@
 +/* The action palette on four buttons: L left, R right, ZL up, ZR down.
 + *
 + * The palette (the object at +132 of the HUD's input handler 0x089E8090) has
@@ -3322,7 +4382,6 @@ index 0000000..ee2a42c
 +
 +volatile int g_pal_btn, g_pal_ttl, g_pal_used, g_pal_swap;
 +static int g_inner;
-+static unsigned g_noted;
 +
 +static void call(uint32_t pal, uint32_t fn) {
 +    psp_cpu.r[4] = pal;
@@ -3330,12 +4389,7 @@ index 0000000..ee2a42c
 +}
 +
 +static void note(int btn, uint32_t fn, uint32_t pal, uint32_t side0) {
-+    static const char *const NAME[] = { "", "L -> left", "R -> right", "ZL -> row up", "ZR -> row down" };
-+    if (g_noted >= 40) return;
-+    g_noted++;
-+    fprintf(stderr, "palette: %s (game asked for %08X; side %u -> %u, rows %u/%u/%u)\n", NAME[btn], (unsigned)fn,
-+            (unsigned)side0, (unsigned)psp_read32(pal + PAL_SIDE),
-+            (unsigned)psp_read32(pal + 184), (unsigned)psp_read32(pal + 188), (unsigned)psp_read32(pal + 192));
++    (void)btn; (void)fn; (void)pal; (void)side0;   /* (test builds logged each move here) */
 +}
 +
 +static void move(int btn, uint32_t pal) {
@@ -3381,7 +4435,7 @@ index 0000000..ee2a42c
 +}
 diff --git a/port/host/palette_nav.h b/port/host/palette_nav.h
 new file mode 100644
-index 0000000..842c95f
+index 0000000000000000000000000000000000000000..842c95f8948186e5d28c4c5486e3e4492a9bf066
 --- /dev/null
 +++ b/port/host/palette_nav.h
 @@ -0,0 +1,12 @@
@@ -3397,8 +4451,132 @@ index 0000000..842c95f
 +void palette_nav_init(void);
 +
 +#endif
+diff --git a/port/host/rpage.c b/port/host/rpage.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a7b8c7921b1dcf4e842a0c80bb3ce5376d76254a
+--- /dev/null
++++ b/port/host/rpage.c
+@@ -0,0 +1,103 @@
++/* INSTANT R PALETTE: each Square, Triangle or Circle uses the palette side
++ * R is on when it is pressed.
++ *
++ * The side is bit 1 of the player character's flags (+532): the HUD
++ * (0x089E604C) and the actions read it there -- an action when it comes out,
++ * not when its button was pressed. The game sets it only through 0x08A388A8
++ * (character a0, flags a1), from a message it sends itself (0x08A3CAB4), and
++ * holds that message back while a combo runs: let go of R mid-combo and the
++ * R side stays until the combo ends (seconds, in tests), so the next Square
++ * still casts the R spell. Pressing R mid-combo is held back the same way.
++ *
++ * With the option on, when Square, Triangle or Circle goes down bit 1 is set
++ * from R as the game is given it, the way 0x08A388A8 does it (with
++ * 0x08A35668's reset of +494 when it changes). Between presses it is left
++ * alone, so an R spell still coming out when R is let go stays an R spell.
++ * The character is the one whose bit 1 the game turned on while R was held
++ * -- the player -- forgotten when a new area loads (0x08A38928). The game's
++ * own late message then finds the bit already as it should be. */
++
++#include "rpage.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/mem.h>
++
++#include <stdio.h>
++
++#define FN_SET_FLAGS   0x08A388A8u   /* (character a0, flags a1) */
++#define FN_AREA_FLAGS  0x08A38928u   /* a character's flags at an area's load */
++#define CH_FLAGS       532u
++#define CH_COMBO       494u
++#define PSP_R          0x200u
++
++volatile int g_r_instant = 1;
++static volatile uint32_t g_btn;
++static uint32_t g_ch;
++
++static int ram(uint32_t a) { return a >= 0x08800000u && a < 0x09FFF000u; }
++
++#define PSP_FACE (0x1000u | 0x2000u | 0x8000u)   /* Triangle, Circle, Square */
++
++static volatile unsigned g_vb;
++volatile int g_r_hold = 30;
++static int g_pend = -1;
++static uint32_t g_eff, g_due, g_pend_vb;
++
++static void set_side(uint32_t ch, int side) {
++    const uint32_t f = psp_read32(ch + CH_FLAGS);
++    const uint32_t want = side ? (f | 2u) : (f & ~2u);
++    if (want == f) return;
++    psp_write32(ch + CH_FLAGS, want);
++    psp_write8(ch + CH_COMBO, 0);
++}
++
++void rpage_buttons(uint32_t b) {
++    static uint32_t prev;
++    const uint32_t down = b & ~prev;
++    prev = b;
++    g_btn = b;
++    g_vb++;
++
++    const uint32_t ch = g_ch;
++    if (!g_r_instant || !ch || !ram(ch)) { g_pend = -1; return; }
++    if (g_pend >= 0 && (int)(g_vb - g_due) >= 0) {           /* the spell before has come out: now the side asked for */
++        set_side(ch, g_pend);
++        g_eff = g_pend_vb;
++        g_pend = -1;
++    }
++    const int cur = (psp_read32(ch + CH_FLAGS) >> 1) & 1u;
++    if (!(down & PSP_FACE)) return;
++    const int want = (b & PSP_R) != 0;
++    if (g_pend >= 0) {
++        if (want != g_pend) g_pend = -1, g_eff = g_vb;        /* back to the side in use */
++        return;
++    }
++    if (want == cur) { g_eff = g_vb; return; }
++    if (g_vb - g_eff < (uint32_t)g_r_hold) {                  /* a spell from the other side may still be starting */
++        g_pend = want; g_pend_vb = g_vb; g_due = g_eff + (uint32_t)g_r_hold;
++        return;
++    }
++    set_side(ch, want);
++    g_eff = g_vb;
++}
++
++static void hook_set_flags(void (*original)(void)) {
++    const uint32_t ch = psp_cpu.r[4], a1 = psp_cpu.r[5];
++    if ((a1 & 2u) && (g_btn & PSP_R) && ram(ch) && ch != g_ch) {
++        g_ch = ch;
++    }
++    original();
++}
++
++static void hook_area_flags(void (*original)(void)) {
++    if (psp_cpu.r[4] != g_ch) g_ch = 0;
++    original();
++}
++
++void rpage_init(void) {
++    psp_hook_set(FN_SET_FLAGS, hook_set_flags);
++    psp_hook_set(FN_AREA_FLAGS, hook_area_flags);
++}
++
++uint32_t rpage_player(void) { return g_ch; }
+diff --git a/port/host/rpage.h b/port/host/rpage.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e9c611aea4d9c86a808f7168dbca457d1e68161
+--- /dev/null
++++ b/port/host/rpage.h
+@@ -0,0 +1,9 @@
++#ifndef RPAGE_H
++#define RPAGE_H
++#include <stdint.h>
++extern volatile int g_r_instant;      /* INSTANT R PALETTE: the R page follows R, even mid-combo */
++extern volatile int g_r_hold;          /* r_palette_hold: frames a spell from the other side gets to come out before a press changes side */
++void rpage_init(void);
++void rpage_buttons(uint32_t psp_buttons);   /* each vblank: the buttons the game is given */
++uint32_t rpage_player(void);           /* the player character, or 0 */
++#endif
 diff --git a/port/host/sdl_main.c b/port/host/sdl_main.c
-index 57a73a2..1dcc534 100644
+index 57a73a27f0aa20bba7b21285d84ad5826289517b..1dcc534469a605b5894394cba5f57b588092b4e3 100644
 --- a/port/host/sdl_main.c
 +++ b/port/host/sdl_main.c
 @@ -908,7 +908,7 @@ int main(int argc, char **argv) {
@@ -3410,9 +4588,368 @@ index 57a73a2..1dcc534 100644
                    | MENU_BIT(MENU_SCALING) | MENU_BIT(MENU_FXAA) | MENU_BIT(MENU_SHARPEN) | MENU_BIT(MENU_SCANLINES)
                    | MENU_BIT(MENU_BRIGHTNESS) | MENU_BIT(MENU_SATURATION);   /* post-processing: Windows for now */
  #ifndef SDL_PLATFORM_ANDROID
+diff --git a/port/host/support_cards.c b/port/host/support_cards.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..b115dd8588c23317c7a7ac6c7c0a60d955258309
+--- /dev/null
++++ b/port/host/support_cards.c
+@@ -0,0 +1,342 @@
++/* Support (friend) characters as files.
++ *
++ * PSP2i keeps the characters other players sent it ("Friend Characters") in
++ * its support save, NPJH50332SC/SCDATA.BIN: a header (u32 file size 0x23E10,
++ * u32 version 5), 32 slots of 4592 bytes, then the time it was saved (u64).
++ * A slot holds the whole character: name (UTF-16, +0), the player's ID
++ * (+0x40), level (+0x44), appearance, palette weapons, arts, auto words, the
++ * time it was received (+0x1080) and the sender's name (UTF-16, +0x1088). An
++ * empty slot is all zeros, and a received character goes in the first one.
++ * There is no checksum.
++ *
++ * Receiving needs a second PSP in the party, which solo Multi Mode never has,
++ * so the slots are exchanged as files instead, one slot per .card file:
++ *
++ * All in GameData/SupportCharacters/:
++ *   ./                    cards to add: each one not already on the list goes
++ *                         into a free slot when the game loads its support save
++ *                         (the game keeps it from its next save of that file)
++ *   received/             every friend character on the list, written out when
++ *                         the support save is loaded or saved, to share or keep
++ *   my_characters/        your own characters, one card each, kept up to date
++ *                         (level, gear) to give to other players. One of them
++ *                         on your own friend list stays as it was added: it is
++ *                         not updated from these (its gear followed yours, and
++ *                         a support partner used what you had just equipped)
++ *
++ * A card in ./ goes on the list whenever the support save loads and that
++ * character is not on it; a newer card of a character on the list replaces it
++ * there (friendship kept). To drop a friend for good, delete it in the game
++ * and take its card out of ./ (an older imported.txt is no longer read).
++ */
++
++#include "support_cards.h"
++
++#include <psprecomp/cpu.h>
++#include <psprecomp/dispatch.h>
++#include <psprecomp/hle.h>
++#include <psprecomp/mem.h>
++
++#include <dirent.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <time.h>
++
++#define SC_SIZE     0x23E10u
++#define SC_VERSION  5u
++#define SLOT_OFF    8u
++#define SLOT_SIZE   4592u
++#define SLOTS       32
++#define CARD_ID     0x40u
++#define CARD_LEVEL  0x44u
++#define CARD_RECV   0x1080u
++#define CARD_FRIENDSHIP 0x1180u    /* to the end: friendship with this friend, kept */
++#define CARD_PLAYER_ID 0x10CCu     /* the sender's player ID, also at +0x40 */
++
++static char g_dir[512];          /* <base>/support */
++
++static int is_support_save(const char *dir, const char *file) {
++    const size_t n = strlen(dir);
++    return n >= 2 && !strcmp(dir + n - 2, "SC") && !strcmp(file, "SCDATA.BIN");
++}
++
++static int slot_empty(const uint8_t *s) {
++    for (uint32_t i = 0; i < SLOT_SIZE; i++) if (s[i]) return 0;
++    return 1;
++}
++
++/* Name (UTF-16 at +0, 32 units) as UTF-8, safe for a file name. */
++static void card_name(const uint8_t *s, char *out, size_t cap) {
++    size_t o = 0;
++    for (int i = 0; i < 32; i++) {
++        uint32_t c = s[i * 2] | s[i * 2 + 1] << 8;
++        if (!c) break;
++        /* ASCII only: names in other scripts did not survive the SD card copy */
++        if (c >= 0x80) continue;
++        if (c < 0x20 || strchr("/\\:*?\"<>|", (int)c)) c = '_';
++        char b[4]; int k;
++        if (c < 0x80) { b[0] = (char)c; k = 1; }
++        else if (c < 0x800) { b[0] = (char)(0xC0 | c >> 6); b[1] = (char)(0x80 | (c & 0x3F)); k = 2; }
++        else { b[0] = (char)(0xE0 | c >> 12); b[1] = (char)(0x80 | (c >> 6 & 0x3F)); b[2] = (char)(0x80 | (c & 0x3F)); k = 3; }
++        if (o + k + 1 > cap) break;
++        memcpy(out + o, b, k); o += k;
++    }
++    out[o] = '\0';
++    if (!o) snprintf(out, cap, "Friend");
++}
++
++static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
++
++/* Same character: the player's ID and the name. */
++static int same_card(const uint8_t *a, const uint8_t *b) {
++    return rd32(a + CARD_ID) == rd32(b + CARD_ID) && !memcmp(a, b, 64);
++}
++
++/* A short hash of the name, so characters in other scripts stay apart. */
++static unsigned name_hash(const uint8_t *s) {
++    uint32_t h = 2166136261u;
++    for (int i = 0; i < 64; i++) h = (h ^ s[i]) * 16777619u;
++    return (h ^ h >> 16) & 0xFFFF;
++}
++
++/* The card's version: everything but the time it was received and the
++ * friendship (which the game changes on the list). */
++static uint32_t card_version(const uint8_t *s) {
++    uint32_t h = 2166136261u;
++    for (uint32_t i = 0; i < CARD_FRIENDSHIP; i++) {
++        if (i >= CARD_RECV && i < CARD_RECV + 8) continue;
++        h = (h ^ s[i]) * 16777619u;
++    }
++    return h;
++}
++
++/* ---- the slots in guest memory --------------------------------------- */
++
++static int read_slots(uint32_t buf, uint32_t len, uint8_t **out) {
++    if (len < SC_SIZE || psp_read32(buf) != SC_SIZE || psp_read32(buf + 4) != SC_VERSION) return 0;
++    uint8_t *s = (uint8_t *)malloc(SLOTS * SLOT_SIZE);
++    if (!s) return 0;
++    psp_mem_read_block(s, buf + SLOT_OFF, SLOTS * SLOT_SIZE);
++    *out = s;
++    return 1;
++}
++
++/* One card to <sub>/<name>_Lv<level>_<id>-<hash>.card; 1 if written now. */
++static int export_card(const char *sub, const uint8_t *s) {
++    char rdir[600], name[100], p[800], tail[32];
++    snprintf(rdir, sizeof rdir, "%s/%s", g_dir, sub);
++    mkdir(rdir, 0777);
++    card_name(s, name, sizeof name);
++    if (!strcmp(name, "Friend") && !strcmp(sub, "my_characters")) snprintf(name, sizeof name, "MyCharacter");
++    snprintf(tail, sizeof tail, "_%08X-%04X.card", (unsigned)rd32(s + CARD_ID), name_hash(s));
++    snprintf(p, sizeof p, "%s/%s%s", rdir, name, tail);
++    FILE *f = fopen(p, "wb");          /* rewritten each time: the character may have changed */
++    if (!f) return 0;
++    fwrite(s, 1, SLOT_SIZE, f);
++    fclose(f);
++    /* one card per character: older copies of it (by an earlier name format) go */
++    DIR *d = opendir(rdir);
++    struct dirent *e;
++    const size_t tl = strlen(tail);
++    while (d && (e = readdir(d))) {
++        const size_t n = strlen(e->d_name);
++        if (n <= tl || strcmp(e->d_name + n - tl, tail)) continue;
++        char q[800];
++        snprintf(q, sizeof q, "%s/%s", rdir, e->d_name);
++        if (strcmp(q, p)) remove(q);
++    }
++    if (d) closedir(d);
++    return 1;
++}
++
++/* Every friend character to received/<name>_Lv<level>_<id>.card. */
++static void export_all(const uint8_t *slots) {
++    char rdir[600];
++    snprintf(rdir, sizeof rdir, "%s/received", g_dir);
++    mkdir(rdir, 0777);
++    int n = 0;
++    for (int k = 0; k < SLOTS; k++) {
++        const uint8_t *s = slots + k * SLOT_SIZE;
++        if (slot_empty(s)) continue;
++        char name[100], p[800];
++        card_name(s, name, sizeof name);
++        snprintf(p, sizeof p, "%s/%s_Lv%u_%08X-%04X.card", rdir, name, (unsigned)(s[CARD_LEVEL] | s[CARD_LEVEL + 1] << 8),
++                 (unsigned)rd32(s + CARD_ID), name_hash(s));
++        struct stat st;
++        if (stat(p, &st) == 0) continue;
++        FILE *f = fopen(p, "wb");
++        if (!f) continue;
++        fwrite(s, 1, SLOT_SIZE, f);
++        fclose(f);
++        n++;
++    }
++    if (n) fprintf(stderr, "support: %d friend character%s written to GameData/SupportCharacters/received/\n", n, n == 1 ? "" : "s");
++}
++
++static void after_load(const char *dir, const char *file, uint32_t buf, uint32_t *len, uint32_t cap) {
++    (void)cap;
++    if (!g_dir[0] || !is_support_save(dir, file)) return;
++    uint8_t *slots;
++    if (!read_slots(buf, *len, &slots)) { fprintf(stderr, "support: %s/%s is not the expected layout; left alone\n", dir, file); return; }
++    int used = 0;
++    for (int k = 0; k < SLOTS; k++) used += !slot_empty(slots + k * SLOT_SIZE);
++
++    /* add the cards in the folder */
++    int added = 0, full = 0;
++    DIR *d = opendir(g_dir);
++    struct dirent *e;
++    while (d && (e = readdir(d))) {
++        const size_t n = strlen(e->d_name);
++        if (n < 6 || strcasecmp(e->d_name + n - 5, ".card")) continue;
++        char p[800];
++        snprintf(p, sizeof p, "%s/%s", g_dir, e->d_name);
++        FILE *f = fopen(p, "rb");
++        if (!f) { fprintf(stderr, "support: %s could not be opened; skipped\n", e->d_name); continue; }
++        uint8_t card[SLOT_SIZE + 1];
++        const size_t got = fread(card, 1, sizeof card, f);
++        fclose(f);
++        if (got != SLOT_SIZE || slot_empty(card)) { fprintf(stderr, "support: %s is not a card (%zu bytes); skipped\n", e->d_name, got); continue; }
++        int have = -1, free_slot = -1;
++        for (int k = 0; k < SLOTS; k++) {
++            const uint8_t *s = slots + k * SLOT_SIZE;
++            if (slot_empty(s)) { if (free_slot < 0) free_slot = k; }
++            else if (same_card(s, card) && have < 0) have = k;
++        }
++        const uint32_t t = (uint32_t)time(NULL);
++        if (have >= 0) {                           /* already on the list: a newer card of it replaces it */
++            uint8_t *old = slots + have * SLOT_SIZE;
++            if (card_version(old) == card_version(card)) continue;
++            memcpy(card + CARD_RECV, old + CARD_RECV, 8);                                     /* kept: when it came, */
++            memcpy(card + CARD_FRIENDSHIP, old + CARD_FRIENDSHIP, SLOT_SIZE - CARD_FRIENDSHIP);  /* and the friendship */
++            memcpy(old, card, SLOT_SIZE);
++            for (uint32_t i = 0; i < SLOT_SIZE; i++) psp_write8(buf + SLOT_OFF + have * SLOT_SIZE + i, card[i]);
++            fprintf(stderr, "support: %s updated the friend in slot %d\n", e->d_name, have + 1);
++            added++;
++            continue;
++        }
++        if (free_slot < 0) { full++; continue; }
++        card[CARD_RECV] = t & 0xFF; card[CARD_RECV + 1] = t >> 8 & 0xFF; card[CARD_RECV + 2] = t >> 16 & 0xFF; card[CARD_RECV + 3] = t >> 24;
++        memset(card + CARD_RECV + 4, 0, 4);
++        memcpy(slots + free_slot * SLOT_SIZE, card, SLOT_SIZE);
++        for (uint32_t i = 0; i < SLOT_SIZE; i++) psp_write8(buf + SLOT_OFF + free_slot * SLOT_SIZE + i, card[i]);
++        fprintf(stderr, "support: added %s to slot %d\n", e->d_name, free_slot + 1);
++        added++;
++    }
++    if (d) closedir(d);
++    fprintf(stderr, "support: %d friend character%s in the support save%s",
++            used + added, used + added == 1 ? "" : "s", added ? "" : "\n");
++    if (added) fprintf(stderr, " (%d added or updated from GameData/SupportCharacters/; the game keeps them from its next save)\n", added);
++    if (full) fprintf(stderr, "support: the friend list is full (32): %d card%s not added\n", full, full == 1 ? "" : "s");
++    export_all(slots);
++    free(slots);
++}
++
++static void after_save(const char *dir, const char *file, uint32_t buf, uint32_t *len, uint32_t cap) {
++    (void)cap;
++    if (!g_dir[0] || !is_support_save(dir, file)) return;
++    uint8_t *slots;
++    if (!read_slots(buf, *len, &slots)) return;
++    export_all(slots);
++    free(slots);
++}
++
++/* Your Characters: 0x08C9626C builds a card for each of the save's other
++ * characters (all but the one playing) from the main save, the same record a
++ * friend slot holds; the table at *(0x08EDF710) + 164 points to up to 7. */
++#define FN_BUILD_MY_CARDS 0x08C9626Cu
++#define MY_CARDS_TABLE    0x08EDF710u
++extern int psp2i_jp __attribute__((weak));
++
++static void hook_my_cards(void (*original)(void)) {
++    original();
++    if (!g_dir[0]) return;
++    const uint32_t t = psp_read32(MY_CARDS_TABLE);
++    if (t < 0x08800000u || t >= 0x0A000000u) return;
++    uint8_t card[SLOT_SIZE];
++    int n = 0;
++    for (int k = 0; k < 7; k++) {
++        const uint32_t r = psp_read32(t + 164 + 4 * k);
++        if (r < 0x08800000u || r + SLOT_SIZE > 0x0A000000u) continue;
++        psp_mem_read_block(card, r, SLOT_SIZE);
++        if (slot_empty(card) || !(card[0] | card[1])) continue;
++        n += export_card("my_characters", card);
++    }
++    static int noted;
++    if (n && !noted++) fprintf(stderr, "support: %d of your characters written to GameData/SupportCharacters/my_characters/\n", n);
++}
++
++/* Your own card, the one the game sends: 0x08C96E84 (obj) fills the card at
++ * *(obj + 32) from the character being played. */
++#define FN_BUILD_OWN_CARD 0x08C96E84u
++
++static void hook_own_card(void (*original)(void)) {
++    const uint32_t obj = psp_cpu.r[4];
++    original();
++    if (!g_dir[0]) return;
++    const uint32_t r = psp_read32(obj + 32);
++    static int seen;
++    seen++;
++    if (r < 0x08800000u || r + SLOT_SIZE > 0x0A000000u) return;
++    uint8_t card[SLOT_SIZE];
++    psp_mem_read_block(card, r, SLOT_SIZE);
++    if (slot_empty(card) || !(card[0] | card[1])) return;
++    if (!rd32(card + CARD_ID)) memcpy(card + CARD_ID, card + CARD_PLAYER_ID, 4);   /* as the cards the game lists and sends carry it */
++    if (export_card("my_characters", card) && seen <= 4) {
++        char name[100];
++        card_name(card, name, sizeof name);
++        if (!strcmp(name, "Friend")) snprintf(name, sizeof name, "MyCharacter");
++        fprintf(stderr, "support: your character %s written to GameData/SupportCharacters/my_characters/\n", name);
++    }
++}
++
++void support_cards_init(const char *base) {
++    char gd[512];
++    snprintf(gd, sizeof gd, "%s/GameData", base);
++    mkdir(gd, 0777);
++    snprintf(g_dir, sizeof g_dir, "%s/GameData/SupportCharacters", base);
++    mkdir(g_dir, 0777);
++    snprintf(gd, sizeof gd, "%s/support", base);
++    struct stat st;
++    if (stat(gd, &st) == 0)
++        fprintf(stderr, "support: cards now go in GameData/SupportCharacters/ (the old support/ folder is not read)\n");
++    {   /* a short guide in the folder, written once */
++        char rp[600];
++        snprintf(rp, sizeof rp, "%s/README.txt", g_dir);
++        struct stat rs;
++        int old = stat(rp, &rs) != 0;        /* none yet, or the one that said your own characters update */
++        if (!old) {
++            FILE *of = fopen(rp, "rb");
++            char t[2048] = {0};
++            if (of) { fread(t, 1, sizeof t - 1, of); fclose(of); }
++            old = strstr(t, "take its card out") == NULL;   /* an older guide */
++        }
++        FILE *rf = old ? fopen(rp, "w") : NULL;
++        if (rf) {
++            fputs("Support Characters (Friend Characters)\r\n"
++                  "======================================\r\n\r\n"
++                  "ADD A FRIEND: put their .card file in this folder and start the game.\r\n"
++                  "  They appear under Community > Support Character > Friend Characters.\r\n"
++                  "  A card stays here: it is put back on the list if it is not there, and a\r\n"
++                  "  newer card of a friend on the list replaces the old one (friendship kept).\r\n"
++                  "  To drop a friend for good, delete it in the game and take its card out\r\n"
++                  "  of this folder.\r\n\r\n"
++                  "SHARE YOUR CHARACTERS: give friends the cards in my_characters/.\r\n"
++                  "  One card per character, kept up to date with your level and gear.\r\n"
++                  "  One of your own characters on your friend list stays as it was added.\r\n\r\n"
++                  "BACKUP: received/ holds a copy of every friend on your list.\r\n\r\n"
++                  "The list holds 32 friends. File names do not matter to the game.\r\n\r\n"
++                  "WHOLE SUPPORT SAVE (the NPJH50332SC folder from a PSP or PPSSPP): it goes in\r\n"
++                  "  GameData/ms/PSP/SAVEDATA/ and replaces your friend list. It must be\r\n"
++                  "  unencrypted: load it in PPSSPP with EncryptSave = False in ppsspp.ini and\r\n"
++                  "  let the game save it once. An encrypted one does not load.\r\n", rf);
++            fclose(rf);
++        }
++    }
++    psp_savedata_set_hooks(after_load, after_save);
++    if (!(&psp2i_jp && psp2i_jp)) {
++        psp_hook_set(FN_BUILD_MY_CARDS, hook_my_cards);
++        psp_hook_set(FN_BUILD_OWN_CARD, hook_own_card);
++    }
++}
+diff --git a/port/host/support_cards.h b/port/host/support_cards.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..70a41858a0ea9904072d27a3a742f372e6f15aea
+--- /dev/null
++++ b/port/host/support_cards.h
+@@ -0,0 +1,5 @@
++#ifndef PSP2I_SUPPORT_CARDS_H
++#define PSP2I_SUPPORT_CARDS_H
++/* Friend (support) characters as .card files in <base>/support/. */
++void support_cards_init(const char *base);
++#endif
 diff --git a/port/host/texpack.c b/port/host/texpack.c
 new file mode 100644
-index 0000000..5d61aae
+index 0000000000000000000000000000000000000000..5d61aaeed5bee312f9d6bf6976940aadeee2a7e0
 --- /dev/null
 +++ b/port/host/texpack.c
 @@ -0,0 +1,421 @@
@@ -3839,7 +5376,7 @@ index 0000000..5d61aae
 +}
 diff --git a/port/host/texpack.h b/port/host/texpack.h
 new file mode 100644
-index 0000000..4b4e0ef
+index 0000000000000000000000000000000000000000..4b4e0ef0c5f0ec35e7587effb46a9b1d20b29c0c
 --- /dev/null
 +++ b/port/host/texpack.h
 @@ -0,0 +1,21 @@
@@ -3866,14 +5403,14 @@ index 0000000..4b4e0ef
 +#endif
 diff --git a/port/switch2/.gitignore b/port/switch2/.gitignore
 new file mode 100644
-index 0000000..92ca25e
+index 0000000000000000000000000000000000000000..92ca25e01230668046f2d731d5dd5905f65460aa
 --- /dev/null
 +++ b/port/switch2/.gitignore
 @@ -0,0 +1 @@
 +icon_local.jpg
 diff --git a/port/switch2/Makefile b/port/switch2/Makefile
 new file mode 100644
-index 0000000..7f97dc4
+index 0000000000000000000000000000000000000000..e1537b7b7c502079727d979ecc89e9c351163679
 --- /dev/null
 +++ b/port/switch2/Makefile
 @@ -0,0 +1,118 @@
@@ -3892,7 +5429,7 @@ index 0000000..7f97dc4
 +AT3       ?= ../atrac_dll/at3_standalone
 +GEN_OBJ   ?=
 +BUILD_NUM ?= 0
-+VERSION   ?= 0.9.92
++VERSION   ?= 0.9.93
 +
 +TARGET    := psp2i
 +APP_TITLE := Phantasy Star Portable 2 Infinity (Switch 2 Port)
@@ -3918,7 +5455,7 @@ index 0000000..7f97dc4
 +LIBS    := -L$(PORTLIBS2)/lib -L$(PORTLIBS)/lib -L$(LIBNX)/lib -lEGL -lz -lnx -lm
 +
 +RUNTIME := $(wildcard $(PSPRECOMP)/src/*.c) $(wildcard $(PSPRECOMP)/src/hle/*.c)
-+HOST    := switch_main.c net_probe.c ../host/multimode.c ../host/palette_nav.c ../host/bubble.c ../host/gl_ge.c ../host/gl_load.c ../host/camera.c ../host/framerate.c ../host/fastpaths.c \
++HOST    := switch_main.c net_probe.c ../host/hpbars.c ../host/multimode.c ../host/palette_nav.c ../host/rpage.c ../host/bubble.c ../host/support_cards.c ../host/gl_ge.c ../host/gl_load.c ../host/camera.c ../host/framerate.c ../host/fastpaths.c \
 +           ../host/menu.c ../host/postfx.c ../host/atrac_at3.c ../host/h264_static.c ../host/texpack.c
 +AT3SRC  := $(addprefix $(AT3)/,atrac.cpp atrac3.cpp atrac3plus.cpp atrac3plusdec.cpp atrac3plusdsp.cpp \
 +           get_bits.cpp compat.cpp fft.cpp mem.cpp) ../atrac_dll/at3_export.cpp
@@ -3997,7 +5534,7 @@ index 0000000..7f97dc4
 +.PHONY: all clean FORCE
 diff --git a/port/switch2/README.md b/port/switch2/README.md
 new file mode 100644
-index 0000000..3b1b67a
+index 0000000000000000000000000000000000000000..3b1b67a9f724af49793d13f9b5761dfe1c69a237
 --- /dev/null
 +++ b/port/switch2/README.md
 @@ -0,0 +1,57 @@
@@ -4060,7 +5597,7 @@ index 0000000..3b1b67a
 +Switch 2 port by Prlxd, with Claude.
 diff --git a/port/switch2/build_gen.sh b/port/switch2/build_gen.sh
 new file mode 100755
-index 0000000..9b76bba
+index 0000000000000000000000000000000000000000..9b76bbac048dbb1109deb587e55fa0866461daa9
 --- /dev/null
 +++ b/port/switch2/build_gen.sh
 @@ -0,0 +1,48 @@
@@ -4114,7 +5651,7 @@ index 0000000..9b76bba
 +echo "done: make GEN_OBJ=$OUT/obj ..."
 diff --git a/port/switch2/fastmem.h b/port/switch2/fastmem.h
 new file mode 100644
-index 0000000..35d7c33
+index 0000000000000000000000000000000000000000..35d7c3388251991b2739cb4faf35ee798e323170
 --- /dev/null
 +++ b/port/switch2/fastmem.h
 @@ -0,0 +1,341 @@
@@ -4461,7 +5998,7 @@ index 0000000..35d7c33
 +#endif
 diff --git a/port/switch2/gen_wrappers.py b/port/switch2/gen_wrappers.py
 new file mode 100755
-index 0000000..62ca9de
+index 0000000000000000000000000000000000000000..62ca9deda1ee67f52201e3f0a1e7fbdf719a595f
 --- /dev/null
 +++ b/port/switch2/gen_wrappers.py
 @@ -0,0 +1,98 @@
@@ -4565,11 +6102,319 @@ index 0000000..62ca9de
 +    main(sys.argv[1])
 diff --git a/port/switch2/icon.jpg b/port/switch2/icon.jpg
 new file mode 100644
-index 0000000..3a3c13c
-Binary files /dev/null and b/port/switch2/icon.jpg differ
+index 0000000000000000000000000000000000000000..3a3c13c31fc1539ca3dc6ddff845b7c7694a29a3
+GIT binary patch
+literal 16633
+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
+
+literal 0
+HcmV?d00001
+
 diff --git a/port/switch2/localize_regs.py b/port/switch2/localize_regs.py
 new file mode 100644
-index 0000000..3b4cdb8
+index 0000000000000000000000000000000000000000..3b4cdb8e3e3bf2d35cfb3da6cded736221390563
 --- /dev/null
 +++ b/port/switch2/localize_regs.py
 @@ -0,0 +1,122 @@
@@ -4697,7 +6542,7 @@ index 0000000..3b4cdb8
 +    main(sys.argv[1], sys.argv[2])
 diff --git a/port/switch2/net_probe.c b/port/switch2/net_probe.c
 new file mode 100644
-index 0000000..a19173b
+index 0000000000000000000000000000000000000000..a19173b8bbdb0fdd7dc83d2cabc5fd0491249a75
 --- /dev/null
 +++ b/port/switch2/net_probe.c
 @@ -0,0 +1,105 @@
@@ -4808,10 +6653,10 @@ index 0000000..a19173b
 +#endif
 diff --git a/port/switch2/switch_main.c b/port/switch2/switch_main.c
 new file mode 100644
-index 0000000..86812e8
+index 0000000000000000000000000000000000000000..05b697f31e2bb1c2171d2bcbeac29e9a4eb40c21
 --- /dev/null
 +++ b/port/switch2/switch_main.c
-@@ -0,0 +1,2015 @@
+@@ -0,0 +1,2114 @@
 +/* PSP2i on Switch 2 under kaiHEN: the libnx host (an NRO).
 + *
 + * Modelled on the SDL3 host (host/sdl_main.c), with SDL replaced by libnx and
@@ -4870,7 +6715,10 @@ index 0000000..86812e8
 +#include "menu.h"
 +#include "multimode.h"
 +#include "palette_nav.h"
++#include "rpage.h"
 +#include "bubble.h"
++#include "support_cards.h"
++#include "hpbars.h"
 +#include "postfx.h"
 +
 +#include <dirent.h>
@@ -4887,7 +6735,7 @@ index 0000000..86812e8
 +#define PSP2I_SWITCH_BUILD 0
 +#endif
 +#ifndef PSP2I_SWITCH_VERSION
-+#define PSP2I_SWITCH_VERSION "0.9.92"
++#define PSP2I_SWITCH_VERSION "0.9.93"
 +#endif
 +
 +#define BASE "sdmc:/switch/psp2i"     /* the NRO, the ISO, GameData, textures, logs: all in one folder */
@@ -5048,7 +6896,7 @@ index 0000000..86812e8
 +#define OUT_FRAMES 1024                  /* per audout buffer: 21 ms */
 +#define OUT_BUFS  4
 +#define RING      16384                  /* frames per channel (power of two) */
-+#define RING_CAP  (IN_RATE * 15 / 100)   /* more than 150 ms queued: a stall, drop the oldest */
++#define RING_CAP  (IN_RATE * 25 / 100)   /* more than 250 ms queued: a stall, drop the oldest */
 +
 +static struct { int16_t s[RING * 2]; uint32_t rd, wr; } g_pring[AUDIO_CHANNELS];
 +static int g_audio_on;
@@ -5058,8 +6906,13 @@ index 0000000..86812e8
 +static double g_phase;                   /* position past hist[TAPS/2-1], in input frames */
 +static uint64_t g_underruns, g_overflows; /* audout found nothing queued; a queue over RING_CAP dropped */
 +static double g_rate_adj = 1.0;          /* the resampler's speed: nudged to keep the queue near its target */
-+static double g_queue_avg;               /* queued input frames, smoothed */
-+#define QUEUE_TARGET (IN_RATE * 50 / 1000)   /* 50 ms */
++static double g_queue_avg = IN_RATE * 50 / 1000;   /* the least slack of the channels playing, smoothed (input frames) */
++#define SLACK_LO (IN_RATE * 25 / 1000)   /* 25 ms: less, and the resampler slows to build it up */
++#define SLACK_HI (IN_RATE * 80 / 1000)   /* 80 ms: more, and it speeds up to cut the delay */
++/* A channel's slack: what it still had queued each time its next buffer came
++ * (smoothed) -- the low point of its queue, where a late buffer is a gap. */
++static double g_slack[AUDIO_CHANNELS];
++static uint64_t g_last_push[AUDIO_CHANNELS];   /* ns; a channel with nothing for 200 ms is not playing */
 +
 +/* 44.1 -> 48 kHz with a windowed-sinc filter (32 taps, 512 phases): flat to
 + * about 18 kHz with artefacts 60 dB down, where straight-line interpolation
@@ -5089,8 +6942,20 @@ index 0000000..86812e8
 +/* One mixed 44.1 kHz frame from every channel's queue (silence where empty). */
 +static void mix_one(int32_t *l, int32_t *r) {
 +    int32_t a = 0, b = 0;
++    /* test: a channel that stops for a moment in the middle of its sound (a gap: a click) */
++    static uint32_t run[AUDIO_CHANNELS], gap[AUDIO_CHANNELS], last_run[AUDIO_CHANNELS];
++    static int gaps_logged;
 +    for (int c = 0; c < AUDIO_CHANNELS; c++) {
-+        if (g_pring[c].rd == g_pring[c].wr) continue;
++        if (g_pring[c].rd == g_pring[c].wr) {
++            if (run[c]) { last_run[c] = run[c]; run[c] = 0; gap[c] = 0; }
++            if (gap[c] < 0x7FFFFFFF) gap[c]++;
++            continue;
++        }
++        if (!run[c] && gap[c] && gap[c] < 8820 && last_run[c] > 4410 && gaps_logged < 60) {
++            gaps_logged++;
++            fprintf(stderr, "audio: channel %d stopped for %.1f ms after %.0f ms of sound\n", c, gap[c] / 44.1, last_run[c] / 44.1);
++        }
++        run[c]++;
 +        const uint32_t i = g_pring[c].rd & (RING - 1);
 +        a += g_pring[c].s[i * 2];
 +        b += g_pring[c].s[i * 2 + 1];
@@ -5107,14 +6972,28 @@ index 0000000..86812e8
 +    int empty = 1;
 +    for (int c = 0; c < AUDIO_CHANNELS && empty; c++) empty = g_pring[c].rd == g_pring[c].wr;
 +    if (empty) g_underruns++;
++    {   /* test: when the sound ran dry (after it first started) */
++        static int started, logged;
++        if (!empty) started = 1;
++        else if (started && logged < 40) { logged++; fprintf(stderr, "audio: ran dry at %.2f s\n", (double)armTicksToNs(armGetSystemTick()) / 1e9); }
++    }
 +    {   /* The game's sound arrives at the PSP's pace and leaves at the Switch's; the two clocks
 +         * never quite agree, so the queue drifts until it overflows (a skip) or runs dry (a
-+         * gap). Instead the resampler runs up to 0.5% fast or slow -- inaudible -- to hold the
-+         * queue near 50 ms. */
-+        uint32_t q = 0;
-+        for (int c = 0; c < AUDIO_CHANNELS; c++) { const uint32_t n = g_pring[c].wr - g_pring[c].rd; if (n > q) q = n; }
-+        g_queue_avg += ((double)q - g_queue_avg) * 0.05;
-+        double adj = 1.0 + (g_queue_avg - QUEUE_TARGET) / QUEUE_TARGET * 0.005;
++         * gap). Instead the resampler runs up to 0.5% fast or slow -- inaudible -- to keep
++         * every playing channel 25-80 ms ahead. It is steered by the channel with the least
++         * slack: steering by the fullest queue held the speed up while a new sound's channel
++         * was full, and a long-playing channel (the music) slowly ran dry -- a tick a second. */
++        const uint64_t t = armTicksToNs(armGetSystemTick());
++        double q = (SLACK_LO + SLACK_HI) / 2;
++        int any = 0;
++        for (int c = 0; c < AUDIO_CHANNELS; c++)
++            if (t - g_last_push[c] < 200000000ull && (!any || g_slack[c] < q)) { q = g_slack[c]; any = 1; }
++        g_queue_avg += (q - g_queue_avg) * 0.05;
++        /* Left alone between the two marks: the PSP's clock and the Switch's
++         * agree closely, so only a real drift moves the speed. */
++        double adj = 1.0;
++        if (g_queue_avg < SLACK_LO) adj -= 0.005 * fmin(1.0, (SLACK_LO - g_queue_avg) / SLACK_LO);
++        else if (g_queue_avg > SLACK_HI) adj += 0.005 * fmin(1.0, (g_queue_avg - SLACK_HI) / SLACK_HI);
 +        g_rate_adj = adj < 0.995 ? 0.995 : adj > 1.005 ? 1.005 : adj;
 +    }
 +    const double step_now = step * g_rate_adj;
@@ -5149,6 +7028,24 @@ index 0000000..86812e8
 +
 +static void audio_sink(int ch, const int16_t *pcm, uint32_t frames) {
 +    if (ch < 0 || ch >= AUDIO_CHANNELS || !g_audio_on) return;
++    {
++        const uint64_t t = armTicksToNs(armGetSystemTick());
++        const double left = (double)(g_pring[ch].wr - g_pring[ch].rd);
++        if (t - g_last_push[ch] < 200000000ull) g_slack[ch] += (left - g_slack[ch]) * 0.25;
++        else {
++            /* A new sound: the next buffer comes as this one starts to play,
++             * so it has this buffer's length in hand -- short buffers get
++             * silence in front, up to SLACK_LO, rather than slowing them all. */
++            uint32_t pad = frames < SLACK_LO && left < SLACK_LO - frames ? SLACK_LO - frames - (uint32_t)left : 0;
++            for (; pad; pad--) {
++                const uint32_t w = g_pring[ch].wr & (RING - 1);
++                g_pring[ch].s[w * 2] = g_pring[ch].s[w * 2 + 1] = 0;
++                g_pring[ch].wr++;
++            }
++            g_slack[ch] = frames > SLACK_LO ? frames : SLACK_LO;
++        }
++        g_last_push[ch] = t;
++    }
 +    for (uint32_t i = 0; i < frames; i++) {
 +        const uint32_t w = g_pring[ch].wr & (RING - 1);
 +        g_pring[ch].s[w * 2] = pcm[i * 2];
@@ -5443,9 +7340,19 @@ index 0000000..86812e8
 +    if (bx + bw > SCREEN_W) bw = SCREEN_W - bx;
 +    if (by + bh > SCREEN_H) bh = SCREEN_H - by;
 +    if (bw <= 0 || bh <= 0) return;
++    /* See-through: the box's dark background lets the game show at about half
++     * brightness, so a change can be seen as it is made; the text stays solid,
++     * with a dark shadow to keep it legible over bright scenes. */
++    enum { BG = 0x8C000000u, SHADOW = 0xE0000000u };
 +    for (int y = 0; y < bh; y++) memcpy(box + y * bw, px + (by + y) * SCREEN_W + bx, (size_t)bw * 4);
-+    gl_draw_overlay(box, bw, bh, g_vx + bx * g_vw / SCREEN_W, g_vy + by * g_vh / SCREEN_H,
-+                    bw * g_vw / SCREEN_W, bh * g_vh / SCREEN_H, cw, ch);
++    for (int i = 0; i < bw * bh; i++) if (box[i] == 0xFF000000u) box[i] = BG;
++    for (int y = bh - 2; y >= 0; y--)
++        for (int x = bw - 2; x >= 0; x--) {
++            const uint32_t c = box[y * bw + x];
++            if ((c >> 24) == 0xFF && (c & 0xFFFFFFu) && box[(y + 1) * bw + x + 1] == BG) box[(y + 1) * bw + x + 1] = SHADOW;
++        }
++    gl_draw_overlay_blend(box, bw, bh, g_vx + bx * g_vw / SCREEN_W, g_vy + by * g_vh / SCREEN_H,
++                          bw * g_vw / SCREEN_W, bh * g_vh / SCREEN_H, cw, ch);
 +}
 +
 +#endif
@@ -5497,8 +7404,17 @@ index 0000000..86812e8
 +    if (cw <= 0 || ch <= 0) return;
 +    int vw = cw, vh = cw * SCREEN_H / SCREEN_W;           /* the largest 480:272 rectangle, centred */
 +    if (vh > ch) { vh = ch; vw = ch * SCREEN_W / SCREEN_H; }
-+    if (!(addr && gl_ge_present_direct(addr, stride, (int)fmt, SCREEN_W, SCREEN_H,
-+                                       (cw - vw) / 2, (ch - vh) / 2, vw, vh, cw, ch))) {
++    /* A movie's first frames: until both its buffers hold a picture, the one
++     * shown may still hold an old movie's frame or other VRAM data -- black,
++     * as on the PSP (and never for more than 3 s). */
++    static int held;
++    const int hold = psp_mpeg_hold_display() && held < 180;
++    held = psp_mpeg_hold_display() ? held + 1 : 0;
++    if (hold) {
++        memset(g_frame, 0, sizeof g_frame);
++        gl_blit_frame(g_frame, SCREEN_W, SCREEN_H, (cw - vw) / 2, (ch - vh) / 2, vw, vh, cw, ch);
++    } else if (!(addr && gl_ge_present_direct(addr, stride, (int)fmt, SCREEN_W, SCREEN_H,
++                                              (cw - vw) / 2, (ch - vh) / 2, vw, vh, cw, ch))) {
 +        const int p = addr ? gl_ge_present(addr, stride, (int)fmt, g_frame, SCREEN_W, SCREEN_H) : 0;
 +        if (p == 1) g_have_frame = 1;
 +        else if (p == 0 && addr) g_have_frame = grab_frame(addr, stride, fmt);
@@ -5507,6 +7423,7 @@ index 0000000..86812e8
 +    }
 +    g_vx = (cw - vw) / 2; g_vy = (ch - vh) / 2; g_vw = vw; g_vh = vh;
 +    draw_fps(g_vx, g_vy, vw, cw, ch);
++    hpbars_frame(g_vx, g_vy, vw, vh, cw, ch, gl_draw_overlay_blend);
 +    draw_menu(cw, ch);
 +    const uint64_t t_swap = now_ns();
 +    g_host_stage = "vblank: eglSwapBuffers";
@@ -5655,9 +7572,12 @@ index 0000000..86812e8
 + * other players (no packet leaves the Switch); off = WLAN switch off. */
 +static int g_multi_solo = 1;
 +static int g_dark_menu_ini = 0; /* dark_title_menu (off by default): the title and main menus drawn dark (gl_ge.c) */
++static int g_hpbars_ini = 0;    /* enemy_health_bars (off by default): a small bar over each enemy near you (host/hpbars.c) */
++static int g_r_instant_ini = 1; /* instant_r_palette (on by default): the R page follows R at once, even mid-combo (host/rpage.c) */
 +static int g_pal_swap_ini = 0; /* palette_triggers=zlzr: ZL / ZR move the palette sideways, L / R up and down */
 +static int g_bubble_pct = 100; /* chat_bubble_size: the speech bubbles at 50..100% (host/bubble.c) */
 +static int g_multi_boost = 0;   /* multi_enemy_boost: Multi Mode's tougher enemies (HP x2.5) in solo Multi Mode */
++static int g_boost_road = 1;    /* gurhal_boost_road: two missions a day with better rewards (host/multimode.c) */
 +static u32 g_cpu_hz_normal, g_cpu_hz_boost;   /* 0: not changed */
 +static ClkrstSession g_cpu_ss;
 +static int g_cpu_ss_open;
@@ -5685,9 +7605,13 @@ index 0000000..86812e8
 +        else if (!strncmp(line, "fog=", 4)) g_fog = strncmp(line + 4, "off", 3) != 0;
 +        else if (!strncmp(line, "multi_mode=", 11)) g_multi_solo = strncmp(line + 11, "off", 3) != 0;
 +        else if (!strncmp(line, "multi_enemy_boost=", 18)) g_multi_boost = !strncmp(line + 18, "on", 2);
++        else if (!strncmp(line, "gurhal_boost_road=", 18)) g_boost_road = strncmp(line + 18, "off", 3) != 0;
 +        else if (!strncmp(line, "chat_bubble_size=", 17)) g_bubble_pct = atoi(line + 17);
 +        else if (!strncmp(line, "nanoblast_l3=", 13)) g_nanoblast_l3 = strncmp(line + 13, "off", 3) != 0;
 +        else if (!strncmp(line, "dark_title_menu=", 16)) g_dark_menu_ini = !strncmp(line + 16, "on", 2);
++        else if (!strncmp(line, "enemy_health_bars=", 18)) g_hpbars_ini = !strncmp(line + 18, "on", 2);
++        else if (!strncmp(line, "r_palette_hold=", 15)) { const int v = atoi(line + 15); if (v >= 0 && v <= 120) g_r_hold = v; }
++        else if (!strncmp(line, "instant_r_palette=", 18)) g_r_instant_ini = strncmp(line + 18, "off", 3) != 0;
 +        else if (!strncmp(line, "palette_triggers=", 17)) g_pal_swap_ini = !strncmp(line + 17, "zlzr", 4);
 +        else if (!strncmp(line, "cpu_boost=", 10)) g_cpu_boost = !(line[10] == '0' || !strncmp(line + 10, "off", 3));
 +        else if (!strncmp(line, "custom_textures=", 16)) g_custom_tex = !strncmp(line + 16, "on", 2) || line[16] == '1';
@@ -5734,8 +7658,8 @@ index 0000000..86812e8
 +static void write_ini(void) {
 +    static const char *const OURS[] = { "fps=", "fps_counter=", "right_stick=", "rs_speed=", "camera_distance=", "volume_master=",
 +                                        "volume_music=", "volume_sfx=", "swap_circle_cross=", "screen_filter=", "fxaa=", "scale=",
-+                                        "fog=", "aniso=", "draw_distance=", "mipmaps=", "custom_textures=", "multi_mode=", "multi_enemy_boost=",
-+                                        "chat_bubble_size=", "palette_triggers=", "nanoblast_l3=",
++                                        "fog=", "aniso=", "draw_distance=", "mipmaps=", "custom_textures=", "multi_mode=", "multi_enemy_boost=", "gurhal_boost_road=",
++                                        "chat_bubble_size=", "palette_triggers=", "instant_r_palette=", "r_palette_hold=", "enemy_health_bars=", "nanoblast_l3=",
 +                                        "dark_title_menu=" };
 +    char line[600], kv[640];
 +    char *kept = NULL; size_t kept_len = 0;
@@ -5777,6 +7701,8 @@ index 0000000..86812e8
 +    snprintf(kv, sizeof kv, "cpu_boost=%s", g_cpu_boost ? "on" : "off");      ini_kv(out, kv, "CPU at its 1702 MHz speed while playing (smoother fights): on / off");
 +    snprintf(kv, sizeof kv, "multi_mode=%s", g_multi_solo ? "solo" : "off");  ini_kv(out, kv, "Multi Mode on your own (no online, nothing is sent): solo / off");
 +    snprintf(kv, sizeof kv, "multi_enemy_boost=%s", g_multi_boost ? "on" : "off");  ini_kv(out, kv, "solo Multi Mode: enemies with Multi Mode's extra HP (x2-2.5): on / off");
++    snprintf(kv, sizeof kv, "enemy_health_bars=%s", g_menu.hp_bars ? "on" : "off"); ini_kv(out, kv, "a small health bar over each enemy near you: on / off");
++    snprintf(kv, sizeof kv, "gurhal_boost_road=%s", g_boost_road ? "on" : "off");  ini_kv(out, kv, "Multi Mode: two missions a day (orange at the counter) with Multi Mode HP x0.6 foes, EXP x8, Type Points and meseta x4, drop rate 500%: on / off");
 +    snprintf(kv, sizeof kv, "custom_textures=%s", g_menu.custom_tex ? "on" : "off");
 +                                                                              ini_kv(out, kv, "texture packs in switch/psp2i/textures: on / off");
 +    fprintf(out, "\n; ---- Controls ----\n");
@@ -5786,6 +7712,8 @@ index 0000000..86812e8
 +                                                                              ini_kv(out, kv, "camera distance from the player: 0.8 to 1.5 (1.0 = the game's own)");
 +    snprintf(kv, sizeof kv, "chat_bubble_size=%d", menu_bubble_pct(&g_menu)); ini_kv(out, kv, "speech bubbles over the characters: 50 to 100 (percent of the game's size)");
 +    snprintf(kv, sizeof kv, "palette_triggers=%s", g_menu.pal_swap ? "zlzr" : "lr"); ini_kv(out, kv, "action palette: lr = L / R sideways, ZL / ZR up and down; zlzr = the other way round");
++    snprintf(kv, sizeof kv, "instant_r_palette=%s", g_menu.r_instant ? "on" : "off"); ini_kv(out, kv, "each palette button uses the side R is on when it is pressed, even mid-combo (off: the game waits for a combo to end): on / off");
++    snprintf(kv, sizeof kv, "r_palette_hold=%d", (int)g_r_hold); ini_kv(out, kv, "with INSTANT R PALETTE: frames (60 a second) a spell from the other side gets to come out before a press changes side");
 +    snprintf(kv, sizeof kv, "nanoblast_l3=%s", g_nanoblast_l3 ? "on" : "off"); ini_kv(out, kv, "clicking the left stick does a Nano Blast (Square + Triangle together)");
 +    snprintf(kv, sizeof kv, "swap_circle_cross=%s", g_menu.swap_oc ? "on" : "off");
 +                                                                              ini_kv(out, kv, "swap confirm and cancel: on / off");
@@ -5821,8 +7749,12 @@ index 0000000..86812e8
 +        fprintf(stderr, "graphics: vertex work on the %s\n", g_menu.gpu_vertex ? "GPU" : "CPU");
 +    }
 +    if (fx & MFX_CAM_DIST) { camera_set_distance(menu_cam_dist(&g_menu)); save = 1; }
-+    if (fx & MFX_BUBBLE) { g_bubble_pct = menu_bubble_pct(&g_menu); bubble_set_scale(g_bubble_pct); g_pal_swap = g_menu.pal_swap; gl_ge_set_dark_menu(g_menu.dark_menu); save = 1; }
-+    if (fx & MFX_MULTI_BOOST) { g_multi_boost = g_menu.multi_boost; multimode_set_boost(g_multi_boost); save = 1; }
++    if (fx & MFX_BUBBLE) { g_bubble_pct = menu_bubble_pct(&g_menu); bubble_set_scale(g_bubble_pct); g_pal_swap = g_menu.pal_swap; g_r_instant = g_menu.r_instant; g_hpbars = g_menu.hp_bars; gl_ge_set_dark_menu(g_menu.dark_menu); save = 1; }
++    if (fx & MFX_MULTI_BOOST) {
++        g_multi_boost = g_menu.multi_boost; multimode_set_boost(g_multi_boost);
++        if (g_boost_road != g_menu.boost_road) { g_boost_road = g_menu.boost_road; multimode_set_road(g_boost_road); }
++        save = 1;
++    }
 +    if (fx & MFX_RS_ON) save = 1;
 +    if (fx & MFX_AUDIO) { audio_apply(); save = 1; }
 +    if (fx & MFX_SWAP_OC) { g_swap_oc = g_menu.swap_oc; save = 1; }
@@ -6136,10 +8068,13 @@ index 0000000..86812e8
 +    const uint32_t pad = pad_state(&ax, &ay, &rx, &ry);
 +    const uint32_t held = menu_inputs_from_psp(pad, ax, ay) | (g_menu_toggle ? MI_TOGGLE : 0);
 +    menu_apply(menu_update(&g_menu, held, 0));
++    multimode_frame();                                                      /* GURHAL BOOST ROAD: the counter's list */
 +    const uint32_t game = menu_filter_game(&g_menu, pad);
 +    if (g_menu.open) { ax = ay = rx = ry = 128; }
 +    if (!g_menu.rs_on) rx = ry = 128;
 +    psp_ctrl_set(game, ax, ay);
++    rpage_buttons(game);
++    hpbars_vblank();
 +    camera_set_stick(rx, ry);
 +    g_host_stage = "vblank: present";
 +    const uint64_t t0 = now_ns();
@@ -6319,7 +8254,7 @@ index 0000000..86812e8
 +        char cpu[64];
 +        cpu_boost_check(cpu, sizeof cpu);
 +        fprintf(stderr, "alive: %llu vblanks, %llu flips (%.1f game fps over 30 s), audio underruns %llu, overflows %llu, "
-+                        "queue %.0f ms, rate %+.2f%%; per vblank: present %.2f ms (swap %.2f ms), everything else %.2f ms%s\n",
++                        "slack %.0f ms, rate %+.2f%%; per vblank: present %.2f ms (swap %.2f ms), everything else %.2f ms%s\n",
 +                (unsigned long long)g_vblanks, (unsigned long long)flips,
 +                wall ? (double)(flips - last_flips) * 1e9 / (double)wall : 0.0, (unsigned long long)g_underruns,
 +                (unsigned long long)g_overflows, g_queue_avg * 1000.0 / IN_RATE, (g_rate_adj - 1.0) * 100.0,
@@ -6738,8 +8673,11 @@ index 0000000..86812e8
 +    menu_set_cam_dist(&g_menu, g_cam_dist);
 +    menu_set_bubble_pct(&g_menu, g_bubble_pct);
 +    g_menu.pal_swap = g_pal_swap_ini;
++    g_menu.r_instant = g_r_instant_ini;
++    g_menu.hp_bars = g_hpbars_ini;
 +    g_menu.dark_menu = g_dark_menu_ini;
 +    g_menu.multi_boost = g_multi_boost;
++    g_menu.boost_road = g_boost_road;
 +    g_menu.rs_on = g_rs_on;
 +    g_menu.fog = g_fog;
 +    g_menu.aniso = g_aniso;
@@ -6765,10 +8703,16 @@ index 0000000..86812e8
 +    audio_apply();
 +    camera_init(menu_rs_speed(&g_menu));
 +    multimode_init(g_multi_solo, g_multi_boost);                            /* solo Multi Mode: its Internet-Multi Mode only missions too */
++    multimode_set_road(g_boost_road);                                       /* GURHAL BOOST ROAD */
 +    bubble_init(menu_bubble_pct(&g_menu));                                  /* CHAT BUBBLE SIZE */
++    support_cards_init(BASE);                                               /* friend characters as .card files */
 +    g_pal_swap = g_menu.pal_swap;
++    g_r_instant = g_menu.r_instant;
++    g_hpbars = g_menu.hp_bars;
 +    gl_ge_set_dark_menu(g_menu.dark_menu);                                 /* DARK TITLE MENU */
++    rpage_init();                                                           /* INSTANT R PALETTE */
 +    palette_nav_init();                                                     /* palette: L/R left/right, ZL/ZR up/down */
++    hpbars_init();                                                          /* ENEMY HEALTH BARS */
 +    camera_set_distance(menu_cam_dist(&g_menu));
 +    fprintf(stderr, "camera: distance %.1fx\n", (double)camera_distance());
 +    ini_tidy();
@@ -6829,7 +8773,7 @@ index 0000000..86812e8
 +}
 diff --git a/port/switch2/tools/difftest.sh b/port/switch2/tools/difftest.sh
 new file mode 100644
-index 0000000..e553432
+index 0000000000000000000000000000000000000000..e5534327a8eda66b3c83ec7d35d799349de8842a
 --- /dev/null
 +++ b/port/switch2/tools/difftest.sh
 @@ -0,0 +1,59 @@
@@ -6894,7 +8838,7 @@ index 0000000..e553432
 +echo "part $N: $(wc -l < ro.txt) bodies, $(diff ro.txt rx.txt | grep -c '^<' || true) differ"
 diff --git a/port/switch2/tools/harness.c b/port/switch2/tools/harness.c
 new file mode 100644
-index 0000000..cf421c5
+index 0000000000000000000000000000000000000000..cf421c5600b7808ca7e4f6bf8212d81d62b61a10
 --- /dev/null
 +++ b/port/switch2/tools/harness.c
 @@ -0,0 +1,118 @@
@@ -7018,7 +8962,7 @@ index 0000000..cf421c5
 +}
 diff --git a/port/switch2/tools/jp_gen.py b/port/switch2/tools/jp_gen.py
 new file mode 100644
-index 0000000..d4295d8
+index 0000000000000000000000000000000000000000..d4295d80625057f46040e969fd266377aee17046
 --- /dev/null
 +++ b/port/switch2/tools/jp_gen.py
 @@ -0,0 +1,152 @@
@@ -7176,7 +9120,7 @@ index 0000000..d4295d8
 +    main(*sys.argv[1:5])
 diff --git a/port/switch2/tools/lvq.py b/port/switch2/tools/lvq.py
 new file mode 100644
-index 0000000..bfcd160
+index 0000000000000000000000000000000000000000..bfcd1601ef3ebf5864e79dfa049135111f892562
 --- /dev/null
 +++ b/port/switch2/tools/lvq.py
 @@ -0,0 +1,14 @@
@@ -7196,7 +9140,7 @@ index 0000000..bfcd160
 +print('lvq.py: %d quad loads/stores' % n)
 diff --git a/port/switch2/tools/xform.py b/port/switch2/tools/xform.py
 new file mode 100644
-index 0000000..12cb080
+index 0000000000000000000000000000000000000000..12cb0807a201c02d4fa1e3645eedb6704f0c815e
 --- /dev/null
 +++ b/port/switch2/tools/xform.py
 @@ -0,0 +1,143 @@
@@ -7344,7 +9288,7 @@ index 0000000..12cb080
 +
 +main()
 diff --git a/port/switches.txt b/port/switches.txt
-index 9b01987..81c8774 100644
+index 9b0198773d3014b20ccc34feab737964c9e2e76a..81c8774e70c1fe4679438092c8362a92fb435112 100644
 --- a/port/switches.txt
 +++ b/port/switches.txt
 @@ -4,20 +4,24 @@

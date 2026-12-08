@@ -5,7 +5,7 @@
 Phantasy Star Portable 2 Infinity running natively on Switch 2 under [kaiHEN](https://github.com/ouncebrew/kaihen).
 Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static recompilation of the game.
 
-**Status: beta (v0.9.92).** Offline play only.
+**Status: beta (v0.9.93).** Offline play only.
 
 ## Features
 
@@ -16,6 +16,10 @@ Based on [PSP2I_Recomp](https://github.com/zmbkilla/PSP2I_Recomp), a static reco
 - **CPU boost** while playing, so even the busiest fights hold 60 fps (can be turned off).
 - The ISO is loaded into memory at start-up, so loading never waits on the SD card.
 - **Multi Mode on your own**, with no network: the Internet-Multi Mode only missions can be played solo.
+- **Gurhal Boost Road**: two missions a day, on two different planets, give far more EXP, Type Points, meseta and drops, as the game's old online Boost Road did.
+- **Enemy health bars** (optional): a small bar over each enemy once it has been hit, and a boss bar at the top of the screen.
+- **Instant R palette**: Square, Triangle and Circle always use the palette side R is on when you press them, even mid-combo.
+- **Friend characters as files**: share your characters as `.card` files and add other players' characters to your friend list.
 - **Adjustable camera distance** and **smaller chat bubbles** if you want them.
 - **Action palette on four buttons**: L / R move left and right, ZL / ZR move up and down (or the other way round).
 - **Nano Blast on L3**: click the left stick to fire your Nano Blast when the gauge is full.
@@ -134,6 +138,9 @@ The **GAMEPLAY** page has:
 |---|---|---|
 | Camera distance | 1.0x | How far the camera follows behind you, 0.8x to 1.5x. |
 | Multi enemy boost | Off | In solo Multi Mode, enemies keep their normal single-player stats. `On` gives them Multi Mode's extra HP (x2 to x2.5), as when playing with others. |
+| Gurhal Boost Road | On | Two missions a day are on the Boost Road (see below). |
+| Enemy health bars | Off | A bar over each enemy once it has taken damage, and a bar at the top of the screen for bosses. Green, then yellow below half HP, red below a quarter. |
+| Instant R palette | On | Square, Triangle and Circle use the palette side R is on when you press them. `Off` is the game's own behaviour: during a combo it keeps the old side until the combo ends. |
 | Chat bubble size | 100% | The chat speech bubbles over characters' heads, 50% to 100%. NPC and story-scene dialogue keeps its normal size. |
 | Palette sideways | L / R | Which triggers move the action palette left and right. `ZL / ZR` swaps them: ZL / ZR move it sideways, L / R up and down. |
 | Dark title menu | Off | A darker look for the title screen and main menus. |
@@ -142,6 +149,33 @@ Multi Mode runs on your own: nothing is sent and no other players can join. `mul
 it off (the game then sees the PSP's WLAN switch as off).
 
 The menu also has volume (master, music, effects), right-stick camera speed and swapping Circle and Cross.
+
+## Gurhal Boost Road
+
+SEGA once ran Gurhal Boost Road on its servers: a few missions at a time gave better rewards. The port brings it
+back in solo Multi Mode. Each day, two missions on two different planets (Parum, Neudaiz, Moatoob, Clad 6) are on
+the road. They show in orange at the counter and change with the date. On them:
+
+- EXP x8, Type Points x4, meseta x4 (the clear reward and meseta that drops), Drop Rate 500%.
+- Enemies are tougher than in a normal solo mission: they use online Multi Mode's stats, with their HP set between
+  solo and online (about 1.2 to 1.5 times their normal HP).
+
+Turn it off with **GURHAL BOOST ROAD** on the GAMEPLAY page.
+
+## Friend characters
+
+Friend (support) characters normally come from other players' PSPs. Here they are exchanged as `.card` files, in
+`sdmc:/switch/psp2i/GameData/SupportCharacters/`:
+
+| Folder | What it holds |
+|---|---|
+| `my_characters/` | A card for each of your own characters, kept up to date with their level and gear. Give these to other players. |
+| `received/` | A card for every friend character on your list, to keep or share. |
+| `SupportCharacters/` itself | Cards to add. Each is put on your friend list when the game loads, if that character isn't on it. A newer card of a character already there replaces it, keeping its friendship level. |
+
+To add a friend, put their card in `SupportCharacters/` and start the game. To update one, replace their card with
+the newer one. To remove a friend for good, delete it in the game and take its card out of the folder (otherwise it
+comes back next time).
 
 ## Custom textures
 
